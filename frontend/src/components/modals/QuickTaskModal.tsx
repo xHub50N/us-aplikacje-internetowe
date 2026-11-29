@@ -1,6 +1,7 @@
 import React from 'react';
-import { Project, Priority, ProjectMember } from '../../api';
+import { Project, Priority, ProjectMember, Tag } from '../../api';
 import { SearchableAssigneeSelect } from '../common/SearchableAssigneeSelect';
+import { TagSelector } from '../common/TagSelector';
 import { X } from 'lucide-react';
 
 interface QuickTaskModalProps {
@@ -21,6 +22,11 @@ interface QuickTaskModalProps {
   assignedToId: number | '';
   setAssignedToId: (val: number | '') => void;
   availableAssignees: ProjectMember[];
+  selectedTagIds: number[];
+  setSelectedTagIds: (ids: number[]) => void;
+  availableTags?: Tag[];
+  onCreateTag?: (name: string, color: string) => Promise<Tag | null>;
+  onOpenMembersModal?: (projectId: number) => void;
 }
 
 export const QuickTaskModal: React.FC<QuickTaskModalProps> = ({
@@ -41,6 +47,11 @@ export const QuickTaskModal: React.FC<QuickTaskModalProps> = ({
   assignedToId,
   setAssignedToId,
   availableAssignees,
+  selectedTagIds,
+  setSelectedTagIds,
+  availableTags,
+  onCreateTag,
+  onOpenMembersModal,
 }) => {
   if (!isOpen) return null;
 
@@ -64,6 +75,7 @@ export const QuickTaskModal: React.FC<QuickTaskModalProps> = ({
                 onChange={(e) => {
                   setProjectId(Number(e.target.value));
                   setAssignedToId('');
+                  setSelectedTagIds([]);
                 }}
               >
                 <option value="" disabled>
@@ -133,6 +145,21 @@ export const QuickTaskModal: React.FC<QuickTaskModalProps> = ({
                 onChange={(val) => setAssignedToId(val !== null ? val : '')}
                 members={availableAssignees}
                 placeholder="Wybierz osobę do przypisania..."
+                onOpenMembersModal={
+                  onOpenMembersModal && projectId
+                    ? () => onOpenMembersModal(Number(projectId))
+                    : undefined
+                }
+              />
+            </div>
+
+            <div className="form-field">
+              <label>Etykiety / Tagi</label>
+              <TagSelector
+                availableTags={availableTags || []}
+                selectedTagIds={selectedTagIds}
+                onChange={setSelectedTagIds}
+                onCreateTag={onCreateTag}
               />
             </div>
           </div>

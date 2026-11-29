@@ -22,6 +22,7 @@ model User {
   comments       TaskComment[]
   refreshTokens  RefreshToken[]
   passwordResetTokens PasswordResetToken[]
+  notifications  Notification[]
 }
 
 model PasswordResetToken {
@@ -66,6 +67,7 @@ model Project {
   user        User            @relation("ProjectOwner", fields: [userId], references: [id], onDelete: Cascade)
   members     ProjectMember[]
   tasks       Task[]
+  tags        Tag[]
 
   @@index([userId])
 }
@@ -110,6 +112,7 @@ model Task {
   assignedToId Int?
   assignedTo   User?    @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
   comments     TaskComment[]
+  tags         TaskTag[]
 
   @@index([userId])
   @@index([assignedToId])
@@ -131,4 +134,52 @@ model TaskComment {
 
   @@index([taskId])
   @@index([userId])
+}
+
+model Tag {
+  id        Int       @id @default(autoincrement())
+  name      String
+  color     String    @default("#6366f1")
+  projectId Int
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+
+  tasks     TaskTag[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+model TaskTag {
+  taskId    Int
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  tagId     Int
+  tag       Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  assignedAt DateTime @default(now())
+
+  @@id([taskId, tagId])
+  @@index([taskId])
+  @@index([tagId])
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_COMMENT
+  PROJECT_INVITATION
+  STATUS_CHANGED
+}
+
+model Notification {
+  id        Int              @id @default(autoincrement())
+  userId    Int
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      NotificationType @default(TASK_ASSIGNED)
+  read      Boolean          @default(false)
+  link      String?
+  createdAt DateTime         @default(now())
+
+  @@index([userId, read])
+  @@index([userId, createdAt])
 }

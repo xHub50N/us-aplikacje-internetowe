@@ -5,12 +5,16 @@ import { validate } from '../middleware/validate.js';
 import { AppError } from '../lib/errors.js';
 import { sendProjectInvitationEmail } from '../lib/email.js';
 import { sseManager } from '../lib/sse.js';
+import { createNotification } from '../lib/notifications.js';
 import {
   numericIdParamSchema,
   createProjectSchema,
   updateProjectSchema,
   addProjectMemberSchema,
   projectMemberParamsSchema,
+  createTagSchema,
+  updateTagSchema,
+  projectTagParamsSchema,
 } from '../schemas/index.js';
 
 export const projectsRouter = Router();
@@ -58,6 +62,7 @@ projectsRouter.get('/', async (req, res, next) => {
             },
           },
         },
+        tags: true,
         _count: {
           select: { tasks: true, members: true },
         },
@@ -140,6 +145,7 @@ projectsRouter.get(
           tasks: {
             orderBy: { createdAt: 'desc' },
           },
+          tags: true,
         },
       });
 
@@ -272,7 +278,7 @@ projectsRouter.post(
   async (req, res, next) => {
     const requesterId = req.user!.id;
     const projectId = req.params.id as unknown as number;
-    const { email, role = 'MEMBER' } = req.body;
+    const { email, userId: targetUserId, role = 'MEMBER' } = req.body;
 
     try {
       const membership = await getProjectMembership(projectId, requesterId);
@@ -284,13 +290,13 @@ projectsRouter.post(
         throw AppError.forbidden('Only project owners can invite members');
       }
 
-      // Znajdź użytkownika po e-mailu
+      // Znajdź użytkownika po id lub e-mailu
       const targetUser = await prisma.user.findUnique({
-        where: { email },
+        where: targetUserId !== undefined ? { id: targetUserId } : { email },
       });
 
       if (!targetUser) {
-        throw AppError.notFound('User with this email was not found');
+        throw AppError.notFound('User was not found');
       }
 
       // Sprawdź czy już jest członkiem
@@ -323,6 +329,14 @@ projectsRouter.post(
         recipientName: targetUser.name,
         projectName: membership.project.name,
         inviterName: membership.project.user?.name || 'Właściciel projektu',
+      });
+
+      void createNotification({
+        userId: targetUser.id,
+        title: 'Zaproszenie do projektu',
+        message: `${membership.project.user?.name || 'Właściciel'} dodał(a) Cię do projektu "${membership.project.name}" z rolą ${role}.`,
+        type: 'PROJECT_INVITATION',
+        link: `/projects/${projectId}`,
       });
 
       sseManager.broadcast('project:members_updated', { projectId });
@@ -381,6 +395,174 @@ projectsRouter.delete(
       sseManager.broadcast('project:members_updated', { projectId });
 
       res.json({ message: 'Member removed successfully' });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/projects/:id/tags - pobranie tagów projektu
+projectsRouter.get(
+  '/:id/tags',
+  validate({ params: numericIdParamSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+
+      const tags = await prisma.tag.findMany({
+        where: { projectId },
+        orderBy: { name: 'asc' },
+        include: {
+          _count: { select: { tasks: true } },
+        },
+      });
+
+      res.json(tags);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /api/projects/:id/tags - dodanie nowego tagu do projektu (tylko OWNER i MEMBER)
+projectsRouter.post(
+  '/:id/tags',
+  validate({ params: numericIdParamSchema, body: createTagSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+    const { name, color } = req.body;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+      if (membership.role === 'VIEWER') {
+        throw AppError.forbidden('Viewers cannot create tags');
+      }
+
+      const existingTag = await prisma.tag.findFirst({
+        where: {
+          projectId,
+          name: { equals: name, mode: 'insensitive' },
+        },
+      });
+      if (existingTag) {
+        throw AppError.conflict('Tag with this name already exists in this project');
+      }
+
+      const tag = await prisma.tag.create({
+        data: {
+          name,
+          color: color || '#6366f1',
+          projectId,
+        },
+      });
+
+      sseManager.broadcast('project:tags_updated', { projectId });
+
+      res.status(201).json(tag);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// PATCH /api/projects/:id/tags/:tagId - aktualizacja tagu (tylko OWNER i MEMBER)
+projectsRouter.patch(
+  '/:id/tags/:tagId',
+  validate({ params: projectTagParamsSchema, body: updateTagSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+    const tagId = req.params.tagId as unknown as number;
+    const { name, color } = req.body;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+      if (membership.role === 'VIEWER') {
+        throw AppError.forbidden('Viewers cannot update tags');
+      }
+
+      const tag = await prisma.tag.findUnique({
+        where: { id: tagId },
+      });
+      if (!tag || tag.projectId !== projectId) {
+        throw AppError.notFound('Tag not found in this project');
+      }
+
+      if (name && name.toLowerCase() !== tag.name.toLowerCase()) {
+        const existing = await prisma.tag.findFirst({
+          where: {
+            projectId,
+            name: { equals: name, mode: 'insensitive' },
+            id: { not: tagId },
+          },
+        });
+        if (existing) {
+          throw AppError.conflict('Tag with this name already exists in this project');
+        }
+      }
+
+      const updatedTag = await prisma.tag.update({
+        where: { id: tagId },
+        data: {
+          ...(name ? { name } : {}),
+          ...(color ? { color } : {}),
+        },
+      });
+
+      sseManager.broadcast('project:tags_updated', { projectId });
+
+      res.json(updatedTag);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// DELETE /api/projects/:id/tags/:tagId - usunięcie tagu (tylko OWNER i MEMBER)
+projectsRouter.delete(
+  '/:id/tags/:tagId',
+  validate({ params: projectTagParamsSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+    const tagId = req.params.tagId as unknown as number;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+      if (membership.role === 'VIEWER') {
+        throw AppError.forbidden('Viewers cannot delete tags');
+      }
+
+      const tag = await prisma.tag.findUnique({
+        where: { id: tagId },
+      });
+      if (!tag || tag.projectId !== projectId) {
+        throw AppError.notFound('Tag not found in this project');
+      }
+
+      await prisma.tag.delete({
+        where: { id: tagId },
+      });
+
+      sseManager.broadcast('project:tags_updated', { projectId });
+
+      res.json({ message: 'Tag deleted successfully' });
     } catch (error) {
       next(error);
     }

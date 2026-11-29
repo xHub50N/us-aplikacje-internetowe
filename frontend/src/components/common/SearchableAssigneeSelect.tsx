@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { ProjectMember } from '../../api';
 import { Avatar } from './Avatar';
-import { Search, ChevronDown, Check, X, UserX } from 'lucide-react';
+import { Search, ChevronDown, Check, X, UserX, UserPlus } from 'lucide-react';
 
 interface SearchableAssigneeSelectProps {
   value: number | '';
@@ -11,6 +11,7 @@ interface SearchableAssigneeSelectProps {
   disabled?: boolean;
   variant?: 'default' | 'compact';
   onOpenChange?: (open: boolean) => void;
+  onOpenMembersModal?: () => void;
 }
 
 export const SearchableAssigneeSelect: React.FC<SearchableAssigneeSelectProps> = ({
@@ -21,6 +22,7 @@ export const SearchableAssigneeSelect: React.FC<SearchableAssigneeSelectProps> =
   disabled = false,
   variant = 'default',
   onOpenChange,
+  onOpenMembersModal,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -348,6 +350,61 @@ export const SearchableAssigneeSelect: React.FC<SearchableAssigneeSelectProps> =
               <div style={{ padding: '16px 12px', textAlign: 'center', color: '#64748b', fontSize: '12px' }}>
                 Brak osób pasujących do "{searchQuery}"
               </div>
+            )}
+          </div>
+
+          {/* Stopka z informacją i opcją dodania członka */}
+          <div
+            style={{
+              padding: '8px 10px',
+              borderTop: '1px solid #1e293b',
+              backgroundColor: '#0b1120',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '4px',
+            }}
+          >
+            <div
+              style={{
+                fontSize: '11px',
+                color: '#64748b',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+              }}
+            >
+              <span>Członkowie projektu ({filteredMembers.length})</span>
+              {onOpenMembersModal && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleOpen(false);
+                    onOpenMembersModal();
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#818cf8',
+                    cursor: 'pointer',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    padding: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                  }}
+                  title="Zarządzaj zespołem projektu"
+                >
+                  <UserPlus size={11} />
+                  + Dodaj do projektu
+                </button>
+              )}
+            </div>
+            {!onOpenMembersModal && (
+              <span style={{ fontSize: '10px', color: '#475569' }}>
+                Przypisać można tylko członków tego projektu
+              </span>
             )}
           </div>
         </div>

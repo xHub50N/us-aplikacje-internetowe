@@ -150,4 +150,33 @@ describe('Projects API Integration Tests', () => {
     expect(res.status).toBe(200);
     expect(res.body.message).toBe('Member removed successfully');
   });
+
+  it('GET /api/users - zalogowany użytkownik może pobrać listę użytkowników i wyszukiwać po nazwie lub emailu', async () => {
+    const res = await request(app)
+      .get(`/api/users?search=${encodeURIComponent(memberUser.name)}`)
+      .set('Authorization', `Bearer ${ownerToken}`);
+
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body)).toBe(true);
+    expect(res.body.length).toBeGreaterThan(0);
+    const found = res.body.find((u: any) => u.id === memberUser.id);
+    expect(found).toBeDefined();
+    expect(found.email).toBe(memberUser.email);
+    expect(found.password).toBeUndefined();
+  });
+
+  it('POST /api/projects/:id/members - właściciel może dodać członka podając userId', async () => {
+    // Ponownie dodajemy viewerUser, tym razem przez userId z rolą MEMBER
+    const res = await request(app)
+      .post(`/api/projects/${testProjectId}/members`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        userId: viewerUser.id,
+        role: 'MEMBER',
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.role).toBe('MEMBER');
+    expect(res.body.userId).toBe(viewerUser.id);
+  });
 });

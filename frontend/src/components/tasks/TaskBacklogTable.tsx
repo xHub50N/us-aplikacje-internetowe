@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Task, Project } from '../../api';
 import { Avatar } from '../common/Avatar';
+import { TagBadge } from '../common/TagBadge';
 import { SearchableAssigneeSelect } from '../common/SearchableAssigneeSelect';
 import { Inbox, Pencil, Trash2, Calendar, MessageSquare, FolderKanban } from 'lucide-react';
 
@@ -13,6 +14,7 @@ interface TaskBacklogTableProps {
   onDeleteTask: (task: Task, e?: React.MouseEvent) => void;
   isOverdue: (dateStr?: string | null, completed?: boolean) => boolean;
   formatDate: (dateStr?: string | null) => string | null;
+  onOpenMembersModal?: (projectId: number) => void;
 }
 
 export const TaskBacklogTable: React.FC<TaskBacklogTableProps> = ({
@@ -24,6 +26,7 @@ export const TaskBacklogTable: React.FC<TaskBacklogTableProps> = ({
   onDeleteTask,
   isOverdue,
   formatDate,
+  onOpenMembersModal,
 }) => {
   const [openDropdownTaskId, setOpenDropdownTaskId] = useState<number | null>(null);
 
@@ -94,6 +97,13 @@ export const TaskBacklogTable: React.FC<TaskBacklogTableProps> = ({
                   <Avatar user={task.user} size={15} />
                   <span>{task.user?.name || 'Autor'}</span>
                 </span>
+                {task.tags && task.tags.length > 0 && (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                    {task.tags.map((tag) => (
+                      <TagBadge key={tag.id} tag={tag} size="sm" />
+                    ))}
+                  </div>
+                )}
                 {task._count && task._count.comments > 0 && (
                   <span
                     className="task-comment-count-chip"
@@ -126,6 +136,9 @@ export const TaskBacklogTable: React.FC<TaskBacklogTableProps> = ({
                 placeholder="Nieprzypisane"
                 variant="compact"
                 onOpenChange={(isOpen) => setOpenDropdownTaskId(isOpen ? task.id : null)}
+                onOpenMembersModal={
+                  onOpenMembersModal ? () => onOpenMembersModal(task.projectId) : undefined
+                }
               />
             </div>
 

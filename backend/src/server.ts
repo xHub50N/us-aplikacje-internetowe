@@ -7,6 +7,9 @@ import { config } from './lib/config.js';
 import { authRouter } from './routes/auth.js';
 import { projectsRouter } from './routes/projects.js';
 import { tasksRouter } from './routes/tasks.js';
+import { searchRouter } from './routes/search.js';
+import { notificationsRouter } from './routes/notifications.js';
+import { usersRouter } from './routes/users.js';
 import { eventsRouter } from './routes/events.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { AppError } from './lib/errors.js';
@@ -39,6 +42,15 @@ app.use('/api/projects', projectsRouter);
 
 // Trasy zadań
 app.use('/api/tasks', tasksRouter);
+
+// Globalna wyszukiwarka
+app.use('/api/search', searchRouter);
+
+// Centrum powiadomień
+app.use('/api/notifications', notificationsRouter);
+
+// Użytkownicy w systemie
+app.use('/api/users', usersRouter);
 
 // Trasy zdarzeń w czasie rzeczywistym (SSE)
 app.use('/api/events', eventsRouter);

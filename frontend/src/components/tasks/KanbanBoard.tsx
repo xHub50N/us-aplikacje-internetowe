@@ -1,6 +1,7 @@
 import React from 'react';
 import { Task } from '../../api';
 import { Avatar } from '../common/Avatar';
+import { TagBadge } from '../common/TagBadge';
 import { Inbox, Flame, CheckCircle2, MessageSquare } from 'lucide-react';
 
 interface KanbanBoardProps {
@@ -93,6 +94,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               {task.description && (
                 <p className="kanban-card-desc">{task.description}</p>
               )}
+              {task.tags && task.tags.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '4px 0' }}>
+                  {task.tags.map((tag) => (
+                    <TagBadge key={tag.id} tag={tag} size="sm" />
+                  ))}
+                </div>
+              )}
               <div className="kanban-card-footer">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   {task.assignedTo ? (
@@ -174,6 +182,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               {task.description && (
                 <p className="kanban-card-desc">{task.description}</p>
               )}
+              {task.tags && task.tags.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '4px 0' }}>
+                  {task.tags.map((tag) => (
+                    <TagBadge key={tag.id} tag={tag} size="sm" />
+                  ))}
+                </div>
+              )}
               <div className="kanban-card-footer">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   {task.assignedTo ? (
@@ -254,6 +269,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               <h4 className="kanban-card-title" style={{ textDecoration: 'line-through' }}>
                 {task.title}
               </h4>
+              {task.tags && task.tags.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '4px 0' }}>
+                  {task.tags.map((tag) => (
+                    <TagBadge key={tag.id} tag={tag} size="sm" />
+                  ))}
+                </div>
+              )}
               <div className="kanban-card-footer">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   {task.assignedTo ? (

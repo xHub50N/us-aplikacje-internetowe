@@ -1,7 +1,8 @@
 import React from 'react';
-import { Task, Priority, ProjectMember, TaskComment, User, Project } from '../../api';
+import { Task, Priority, ProjectMember, TaskComment, User, Project, Tag } from '../../api';
 import { Avatar } from '../common/Avatar';
 import { SearchableAssigneeSelect } from '../common/SearchableAssigneeSelect';
+import { TagSelector } from '../common/TagSelector';
 import { X, MessageSquare, Trash2, Send } from 'lucide-react';
 
 interface EditTaskModalProps {
@@ -21,6 +22,10 @@ interface EditTaskModalProps {
   completed: boolean;
   setCompleted: (val: boolean) => void;
   availableAssignees: ProjectMember[];
+  selectedTagIds: number[];
+  setSelectedTagIds: (ids: number[]) => void;
+  availableTags?: Tag[];
+  onCreateTag?: (name: string, color: string) => Promise<Tag | null>;
   taskComments: TaskComment[];
   loadingComments: boolean;
   newCommentText: string;
@@ -30,6 +35,7 @@ interface EditTaskModalProps {
   onDeleteComment: (commentId: number) => void;
   currentUser: User | null;
   activeProject?: Project;
+  onOpenMembersModal?: (projectId: number) => void;
 }
 
 export const EditTaskModal: React.FC<EditTaskModalProps> = ({
@@ -49,6 +55,10 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
   completed,
   setCompleted,
   availableAssignees,
+  selectedTagIds,
+  setSelectedTagIds,
+  availableTags,
+  onCreateTag,
   taskComments,
   loadingComments,
   newCommentText,
@@ -58,6 +68,7 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
   onDeleteComment,
   currentUser,
   activeProject,
+  onOpenMembersModal,
 }) => {
   if (!task) return null;
 
@@ -125,6 +136,21 @@ export const EditTaskModal: React.FC<EditTaskModalProps> = ({
                 onChange={(val) => setAssignedToId(val !== null ? val : '')}
                 members={availableAssignees}
                 placeholder="Wybierz osobę do przypisania..."
+                onOpenMembersModal={
+                  onOpenMembersModal && task
+                    ? () => onOpenMembersModal(task.projectId)
+                    : undefined
+                }
+              />
+            </div>
+
+            <div className="form-field">
+              <label>Etykiety / Tagi</label>
+              <TagSelector
+                availableTags={availableTags || []}
+                selectedTagIds={selectedTagIds}
+                onChange={setSelectedTagIds}
+                onCreateTag={onCreateTag}
               />
             </div>
 

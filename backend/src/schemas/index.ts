@@ -58,10 +58,15 @@ export const updateProjectSchema = z.object({
 
 export const projectRoleEnum = z.enum(['OWNER', 'MEMBER', 'VIEWER']);
 
-export const addProjectMemberSchema = z.object({
-  email: z.string().trim().toLowerCase().email('A valid email address is required'),
-  role: projectRoleEnum.optional(),
-});
+export const addProjectMemberSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email('A valid email address is required').optional(),
+    userId: z.number().int().positive('User ID must be a positive integer').optional(),
+    role: projectRoleEnum.optional(),
+  })
+  .refine((data) => data.email !== undefined || data.userId !== undefined, {
+    message: 'Either email or userId must be provided',
+  });
 
 export const projectMemberParamsSchema = z.object({
   id: z
@@ -71,6 +76,35 @@ export const projectMemberParamsSchema = z.object({
   userId: z
     .string()
     .regex(/^\d+$/, 'User ID must be a positive integer')
+    .transform((val) => Number(val)),
+});
+
+export const createTagSchema = z.object({
+  name: z.string().trim().min(1, 'Tag name is required').max(50, 'Tag name must not exceed 50 characters'),
+  color: z
+    .string()
+    .trim()
+    .regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, 'Color must be a valid hex code (e.g. #6366f1)')
+    .optional(),
+});
+
+export const updateTagSchema = z.object({
+  name: z.string().trim().min(1, 'Tag name cannot be empty').max(50, 'Tag name must not exceed 50 characters').optional(),
+  color: z
+    .string()
+    .trim()
+    .regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, 'Color must be a valid hex code (e.g. #6366f1)')
+    .optional(),
+});
+
+export const projectTagParamsSchema = z.object({
+  id: z
+    .string()
+    .regex(/^\d+$/, 'Project ID must be a positive integer')
+    .transform((val) => Number(val)),
+  tagId: z
+    .string()
+    .regex(/^\d+$/, 'Tag ID must be a positive integer')
     .transform((val) => Number(val)),
 });
 
@@ -89,6 +123,7 @@ export const createTaskSchema = z.object({
     .optional(),
   projectId: z.number().int().positive('Valid projectId is required'),
   assignedToId: z.number().int().positive('Invalid assignedToId').nullable().optional(),
+  tagIds: z.array(z.number().int().positive('Invalid tag ID')).optional(),
 });
 
 export const updateTaskSchema = z.object({
@@ -104,6 +139,7 @@ export const updateTaskSchema = z.object({
     .optional(),
   projectId: z.number().int().positive('Invalid projectId').optional(),
   assignedToId: z.number().int().positive('Invalid assignedToId').nullable().optional(),
+  tagIds: z.array(z.number().int().positive('Invalid tag ID')).optional(),
 });
 
 export const taskQuerySchema = z.object({
@@ -126,6 +162,11 @@ export const taskQuerySchema = z.object({
     .enum(['true', 'false'])
     .transform((val) => val === 'true')
     .optional(),
+  tagId: z
+    .string()
+    .regex(/^\d+$/, 'Invalid tagId query parameter')
+    .transform((val) => Number(val))
+    .optional(),
   search: z.string().trim().min(1).optional(),
   sortBy: z.enum(['createdAt', 'dueDate', 'title', 'priority']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional(),
@@ -141,4 +182,19 @@ export const taskQuerySchema = z.object({
 
 export const createTaskCommentSchema = z.object({
   content: z.string().trim().min(1, 'Comment content cannot be empty').max(2000, 'Comment must not exceed 2000 characters'),
+});
+
+export const searchQuerySchema = z.object({
+  q: z.string().trim().min(1, 'Search query must not be empty').max(100, 'Search query too long'),
+});
+
+export const notificationQuerySchema = z.object({
+  unreadOnly: z
+    .enum(['true', 'false'])
+    .transform((val) => val === 'true')
+    .optional(),
+  limit: z
+    .union([z.string().regex(/^\d+$/).transform(Number), z.number().int().positive()])
+    .refine((val) => val >= 1 && val <= 100, 'Limit must be between 1 and 100')
+    .optional(),
 });

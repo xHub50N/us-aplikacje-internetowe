@@ -6,6 +6,7 @@ import { validate } from '../middleware/validate.js';
 import { AppError } from '../lib/errors.js';
 import { sendTaskAssignedEmail, sendTaskCommentEmail } from '../lib/email.js';
 import { sseManager } from '../lib/sse.js';
+import { createNotification } from '../lib/notifications.js';
 import {
   numericIdParamSchema,
   createTaskSchema,
@@ -52,6 +53,37 @@ async function userHasProjectAccess(rawProjectId: unknown, userId: number): Prom
   return role !== null;
 }
 
+const taskInclude = {
+  user: {
+    select: { id: true, name: true, email: true, avatarUrl: true },
+  },
+  assignedTo: {
+    select: { id: true, name: true, email: true, avatarUrl: true },
+  },
+  project: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+  tags: {
+    select: {
+      tag: true,
+    },
+  },
+  _count: {
+    select: { comments: true },
+  },
+};
+
+function formatTaskWithTags(task: any) {
+  if (!task) return task;
+  return {
+    ...task,
+    tags: task.tags ? task.tags.map((t: any) => t.tag) : [],
+  };
+}
+
 // GET /api/tasks - lista zadań w projektach, do których użytkownik ma dostęp
 tasksRouter.get(
   '/',
@@ -64,6 +96,7 @@ tasksRouter.get(
       priority,
       assignedToId,
       assignedToMe,
+      tagId,
       search,
       sortBy = 'createdAt',
       sortOrder = 'desc',
@@ -75,6 +108,7 @@ tasksRouter.get(
       priority?: 'LOW' | 'MEDIUM' | 'HIGH';
       assignedToId?: number;
       assignedToMe?: boolean;
+      tagId?: number;
       search?: string;
       sortBy?: 'createdAt' | 'dueDate' | 'title' | 'priority';
       sortOrder?: 'asc' | 'desc';
@@ -114,6 +148,13 @@ tasksRouter.get(
         ...(completed !== undefined ? { completed } : {}),
         ...(priority !== undefined ? { priority } : {}),
         ...(finalAssignedToFilter !== undefined ? { assignedToId: finalAssignedToFilter } : {}),
+        ...(tagId !== undefined
+          ? {
+              tags: {
+                some: { tagId: Number(tagId) },
+              },
+            }
+          : {}),
         ...(search
           ? {
               OR: [
@@ -138,23 +179,7 @@ tasksRouter.get(
             orderBy: { [sortBy]: sortOrder },
             skip,
             take: currentLimit,
-            include: {
-              user: {
-                select: { id: true, name: true, email: true, avatarUrl: true },
-              },
-              assignedTo: {
-                select: { id: true, name: true, email: true, avatarUrl: true },
-              },
-              project: {
-                select: {
-                  id: true,
-                  name: true,
-                },
-              },
-              _count: {
-                select: { comments: true },
-              },
-            },
+            include: taskInclude,
           }),
         ]);
 
@@ -164,7 +189,7 @@ tasksRouter.get(
         res.setHeader('X-Total-Pages', totalPages.toString());
 
         return res.json({
-          items: tasks,
+          items: tasks.map(formatTaskWithTags),
           total,
           page: currentPage,
           limit: currentLimit,
@@ -175,27 +200,11 @@ tasksRouter.get(
       const tasks = await prisma.task.findMany({
         where,
         orderBy: { [sortBy]: sortOrder },
-        include: {
-          user: {
-            select: { id: true, name: true, email: true, avatarUrl: true },
-          },
-          assignedTo: {
-            select: { id: true, name: true, email: true, avatarUrl: true },
-          },
-          project: {
-            select: {
-              id: true,
-              name: true,
-            },
-          },
-          _count: {
-            select: { comments: true },
-          },
-        },
+        include: taskInclude,
       });
 
       res.setHeader('X-Total-Count', tasks.length.toString());
-      res.json(tasks);
+      res.json(tasks.map(formatTaskWithTags));
     } catch (error) {
       next(error);
     }
@@ -216,6 +225,7 @@ tasksRouter.post(
       dueDate,
       projectId,
       assignedToId,
+      tagIds,
     } = req.body;
 
     try {
@@ -239,6 +249,19 @@ tasksRouter.post(
         }
       }
 
+      // Jeśli podano tagIds, upewnij się, że wszystkie tagi należą do tego projektu
+      if (tagIds && tagIds.length > 0) {
+        const validTagsCount = await prisma.tag.count({
+          where: {
+            id: { in: tagIds },
+            projectId,
+          },
+        });
+        if (validTagsCount !== tagIds.length) {
+          throw AppError.badRequest('One or more tags do not belong to this project');
+        }
+      }
+
       const task = await prisma.task.create({
         data: {
           title,
@@ -249,40 +272,43 @@ tasksRouter.post(
           assignedToId: assignedToId ?? null,
           userId,
           projectId,
+          tags:
+            tagIds && tagIds.length > 0
+              ? {
+                  create: tagIds.map((tagId: number) => ({ tagId })),
+                }
+              : undefined,
         },
-        include: {
-          user: {
-            select: { id: true, name: true, email: true, avatarUrl: true },
-          },
-          assignedTo: {
-            select: { id: true, name: true, email: true, avatarUrl: true },
-          },
-          project: {
-            select: {
-              id: true,
-              name: true,
-            },
-          },
-        },
+        include: taskInclude,
       });
 
+      const formattedTask = formatTaskWithTags(task);
+
       // Powiadomienie e-mail jeśli zadanie przypisano do kogoś innego
-      if (task.assignedTo && task.assignedTo.id !== userId) {
+      if (formattedTask.assignedTo && formattedTask.assignedTo.id !== userId) {
         void sendTaskAssignedEmail({
-          to: task.assignedTo.email,
-          recipientName: task.assignedTo.name,
-          taskTitle: task.title,
-          projectName: task.project.name,
-          assignerName: task.user.name,
-          priority: task.priority,
-          dueDate: task.dueDate ? task.dueDate.toISOString() : null,
+          to: formattedTask.assignedTo.email,
+          recipientName: formattedTask.assignedTo.name,
+          taskTitle: formattedTask.title,
+          projectName: formattedTask.project.name,
+          assignerName: formattedTask.user.name,
+          priority: formattedTask.priority,
+          dueDate: formattedTask.dueDate ? formattedTask.dueDate.toISOString() : null,
+        });
+
+        void createNotification({
+          userId: formattedTask.assignedTo.id,
+          title: 'Przypisano nowe zadanie',
+          message: `${req.user!.name} przypisał(a) Ci zadanie: "${formattedTask.title}" w projekcie "${formattedTask.project.name}".`,
+          type: 'TASK_ASSIGNED',
+          link: `/tasks/${formattedTask.id}`,
         });
       }
 
       // Wysłanie powiadomienia SSE w czasie rzeczywistym
-      sseManager.broadcast('task:created', { task, projectId: task.projectId });
+      sseManager.broadcast('task:created', { task: formattedTask, projectId: formattedTask.projectId });
 
-      res.status(201).json(task);
+      res.status(201).json(formattedTask);
     } catch (error) {
       next(error);
     }
@@ -308,27 +334,14 @@ tasksRouter.get(
             ],
           },
         },
-        include: {
-          user: {
-            select: { id: true, name: true, email: true, avatarUrl: true },
-          },
-          assignedTo: {
-            select: { id: true, name: true, email: true, avatarUrl: true },
-          },
-          project: {
-            select: {
-              id: true,
-              name: true,
-            },
-          },
-        },
+        include: taskInclude,
       });
 
       if (!task) {
         throw AppError.notFound('Task not found');
       }
 
-      res.json(task);
+      res.json(formatTaskWithTags(task));
     } catch (error) {
       next(error);
     }
@@ -347,6 +360,7 @@ const updateTaskHandler = async (req: any, res: any, next: any) => {
     dueDate,
     assignedToId,
     projectId: newProjectId,
+    tagIds,
   } = req.body;
 
   try {
@@ -398,6 +412,31 @@ const updateTaskHandler = async (req: any, res: any, next: any) => {
       }
     }
 
+    // Jeśli podano tagIds, upewnij się, że wszystkie tagi należą do projektu docelowego
+    if (tagIds !== undefined) {
+      if (tagIds.length > 0) {
+        const validTagsCount = await prisma.tag.count({
+          where: {
+            id: { in: tagIds },
+            projectId: targetProjectId,
+          },
+        });
+        if (validTagsCount !== tagIds.length) {
+          throw AppError.badRequest('One or more tags do not belong to target project');
+        }
+      }
+
+      await prisma.taskTag.deleteMany({
+        where: { taskId },
+      });
+
+      if (tagIds.length > 0) {
+        await prisma.taskTag.createMany({
+          data: tagIds.map((tagId: number) => ({ taskId, tagId })),
+        });
+      }
+    }
+
     const updatedTask = await prisma.task.update({
       where: { id: taskId },
       data: {
@@ -409,47 +448,44 @@ const updateTaskHandler = async (req: any, res: any, next: any) => {
         ...(assignedToId !== undefined ? { assignedToId: assignedToId ?? null } : {}),
         ...(newProjectId !== undefined ? { projectId: newProjectId } : {}),
       },
-      include: {
-        user: {
-          select: { id: true, name: true, email: true, avatarUrl: true },
-        },
-        assignedTo: {
-          select: { id: true, name: true, email: true, avatarUrl: true },
-        },
-        project: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-      },
+      include: taskInclude,
     });
+
+    const formattedTask = formatTaskWithTags(updatedTask);
 
     // Jeśli zadanie zostało przypisane do kogoś nowego
     if (
-      updatedTask.assignedTo &&
-      updatedTask.assignedTo.id !== existingTask.assignedToId &&
-      updatedTask.assignedTo.id !== userId
+      formattedTask.assignedTo &&
+      formattedTask.assignedTo.id !== existingTask.assignedToId &&
+      formattedTask.assignedTo.id !== userId
     ) {
       void sendTaskAssignedEmail({
-        to: updatedTask.assignedTo.email,
-        recipientName: updatedTask.assignedTo.name,
-        taskTitle: updatedTask.title,
-        projectName: updatedTask.project.name,
-        assignerName: updatedTask.user.name,
-        priority: updatedTask.priority,
-        dueDate: updatedTask.dueDate ? updatedTask.dueDate.toISOString() : null,
+        to: formattedTask.assignedTo.email,
+        recipientName: formattedTask.assignedTo.name,
+        taskTitle: formattedTask.title,
+        projectName: formattedTask.project.name,
+        assignerName: formattedTask.user.name,
+        priority: formattedTask.priority,
+        dueDate: formattedTask.dueDate ? formattedTask.dueDate.toISOString() : null,
+      });
+
+      void createNotification({
+        userId: formattedTask.assignedTo.id,
+        title: 'Przypisano zadanie',
+        message: `${req.user!.name} przypisał(a) Ci zadanie: "${formattedTask.title}" w projekcie "${formattedTask.project.name}".`,
+        type: 'TASK_ASSIGNED',
+        link: `/tasks/${formattedTask.id}`,
       });
     }
 
     // Wysłanie powiadomienia SSE w czasie rzeczywistym
     sseManager.broadcast('task:updated', {
-      task: updatedTask,
-      projectId: updatedTask.projectId,
-      previousProjectId: existingTask.projectId !== updatedTask.projectId ? existingTask.projectId : undefined,
+      task: formattedTask,
+      projectId: formattedTask.projectId,
+      previousProjectId: existingTask.projectId !== formattedTask.projectId ? existingTask.projectId : undefined,
     });
 
-    res.json(updatedTask);
+    res.json(formattedTask);
   } catch (error) {
     next(error);
   }
@@ -621,6 +657,14 @@ tasksRouter.post(
           projectName: task.project.name,
           commentContent: content,
         });
+
+        void createNotification({
+          userId: task.assignedTo.id,
+          title: 'Nowy komentarz w zadaniu',
+          message: `${currentUser.name} dodał(a) komentarz do zadania "${task.title}".`,
+          type: 'TASK_COMMENT',
+          link: `/tasks/${task.id}`,
+        });
       }
 
       if (task.user && task.user.id !== userId && !notifiedEmails.has(task.user.email)) {
@@ -631,6 +675,14 @@ tasksRouter.post(
           taskTitle: task.title,
           projectName: task.project.name,
           commentContent: content,
+        });
+
+        void createNotification({
+          userId: task.user.id,
+          title: 'Nowy komentarz w Twoim zadaniu',
+          message: `${currentUser.name} skomentował(a) zadanie "${task.title}".`,
+          type: 'TASK_COMMENT',
+          link: `/tasks/${task.id}`,
         });
       }
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Project, Priority } from '../../api';
+import { Project, Priority, Tag } from '../../api';
 import { UserCheck, RefreshCw, List, Kanban, Calendar } from 'lucide-react';
 
 interface TaskFilterBarProps {
@@ -10,6 +10,9 @@ interface TaskFilterBarProps {
   onToggleAssignedToMe: () => void;
   priorityFilter: 'ALL' | Priority;
   onPriorityFilterChange: (p: 'ALL' | Priority) => void;
+  tagFilter?: number | 'ALL';
+  onTagFilterChange?: (tagId: number | 'ALL') => void;
+  availableTags?: Tag[];
   sortBy: 'createdAt' | 'dueDate' | 'priority' | 'title';
   sortOrder: 'desc' | 'asc';
   onSortChange: (sortBy: 'createdAt' | 'dueDate' | 'priority' | 'title', sortOrder: 'desc' | 'asc') => void;
@@ -33,6 +36,9 @@ export const TaskFilterBar: React.FC<TaskFilterBarProps> = ({
   onToggleAssignedToMe,
   priorityFilter,
   onPriorityFilterChange,
+  tagFilter = 'ALL',
+  onTagFilterChange,
+  availableTags = [],
   sortBy,
   sortOrder,
   onSortChange,
@@ -90,6 +96,25 @@ export const TaskFilterBar: React.FC<TaskFilterBarProps> = ({
             <option value="MEDIUM">Średni priorytet</option>
             <option value="LOW">Niski priorytet</option>
           </select>
+
+          {/* Filtr tagów */}
+          {availableTags.length > 0 && (
+            <select
+              className="filter-dropdown-select"
+              value={tagFilter}
+              onChange={(e) => {
+                const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                if (onTagFilterChange) onTagFilterChange(val);
+              }}
+            >
+              <option value="ALL">Tagi: Wszystkie</option>
+              {availableTags.map((tag) => (
+                <option key={tag.id} value={tag.id}>
+                  🏷️ {tag.name}
+                </option>
+              ))}
+            </select>
+          )}
 
           {/* Sortowanie */}
           <select

@@ -141,6 +141,21 @@ export interface User {
   avatarUrl?: string | null;
 }
 
+export interface Tag {
+  id: number;
+  name: string;
+  color: string;
+  projectId: number;
+  createdAt?: string;
+  project?: {
+    id: number;
+    name: string;
+  };
+  _count?: {
+    tasks?: number;
+  };
+}
+
 export type ProjectRole = 'OWNER' | 'MEMBER' | 'VIEWER';
 
 export interface ProjectMember {
@@ -169,6 +184,7 @@ export interface Project {
     name: string;
   };
   members?: ProjectMember[];
+  tags?: Tag[];
   _count?: {
     tasks: number;
     members?: number;
@@ -188,6 +204,7 @@ export interface Task {
   projectId: number;
   userId: number;
   assignedToId?: number | null;
+  tags?: Tag[];
   user?: {
     id: number;
     email: string;
@@ -229,11 +246,35 @@ export interface TaskQueryParams {
   priority?: Priority;
   assignedToId?: number;
   assignedToMe?: boolean;
+  tagId?: number;
   search?: string;
   sortBy?: 'createdAt' | 'dueDate' | 'title' | 'priority';
   sortOrder?: 'asc' | 'desc';
   page?: number;
   limit?: number;
+}
+
+export interface SearchResults {
+  tasks: Task[];
+  projects: Project[];
+  tags: Tag[];
+}
+
+export type NotificationType =
+  | 'TASK_ASSIGNED'
+  | 'TASK_COMMENT'
+  | 'PROJECT_INVITATION'
+  | 'STATUS_CHANGED';
+
+export interface Notification {
+  id: number;
+  userId: number;
+  title: string;
+  message: string;
+  type: NotificationType;
+  read: boolean;
+  link?: string | null;
+  createdAt: string;
 }
 
 export interface PaginatedResponse<T> {
@@ -310,13 +351,29 @@ export const api = {
       }),
     getMembers: (id: number) =>
       request<ProjectMember[]>(`/projects/${id}/members`),
-    addMember: (id: number, body: { email: string; role?: ProjectRole }) =>
+    addMember: (id: number, body: { email?: string; userId?: number; role?: ProjectRole }) =>
       request<ProjectMember>(`/projects/${id}/members`, {
         method: 'POST',
         body: JSON.stringify(body),
       }),
     removeMember: (projectId: number, userId: number) =>
       request<{ message: string }>(`/projects/${projectId}/members/${userId}`, {
+        method: 'DELETE',
+      }),
+    getTags: (projectId: number) =>
+      request<Tag[]>(`/projects/${projectId}/tags`),
+    createTag: (projectId: number, body: { name: string; color?: string }) =>
+      request<Tag>(`/projects/${projectId}/tags`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    updateTag: (projectId: number, tagId: number, body: { name?: string; color?: string }) =>
+      request<Tag>(`/projects/${projectId}/tags/${tagId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    deleteTag: (projectId: number, tagId: number) =>
+      request<{ message: string }>(`/projects/${projectId}/tags/${tagId}`, {
         method: 'DELETE',
       }),
   },
@@ -337,6 +394,9 @@ export const api = {
       }
       if (params?.assignedToMe !== undefined) {
         query.append('assignedToMe', params.assignedToMe.toString());
+      }
+      if (params?.tagId) {
+        query.append('tagId', params.tagId.toString());
       }
       if (params?.search) {
         query.append('search', params.search);
@@ -366,6 +426,7 @@ export const api = {
       }
       return res;
     },
+    getById: (id: number) => request<Task>(`/tasks/${id}`),
     create: (body: {
       title: string;
       description?: string;
@@ -373,6 +434,7 @@ export const api = {
       dueDate?: string | null;
       projectId: number;
       assignedToId?: number | null;
+      tagIds?: number[];
     }) =>
       request<Task>('/tasks', {
         method: 'POST',
@@ -388,6 +450,7 @@ export const api = {
         dueDate?: string | null;
         projectId?: number;
         assignedToId?: number | null;
+        tagIds?: number[];
       }
     ) =>
       request<Task>(`/tasks/${id}`, {
@@ -409,6 +472,32 @@ export const api = {
       request<{ message: string }>(`/tasks/${taskId}/comments/${commentId}`, {
         method: 'DELETE',
       }),
+  },
+  search: (query: string) =>
+    request<SearchResults>(`/search?q=${encodeURIComponent(query)}`),
+  notifications: {
+    getAll: async (params?: { unreadOnly?: boolean; limit?: number }) => {
+      const query = new URLSearchParams();
+      if (params?.unreadOnly !== undefined) query.append('unreadOnly', params.unreadOnly.toString());
+      if (params?.limit !== undefined) query.append('limit', params.limit.toString());
+      const qs = query.toString();
+      return request<{ items: Notification[]; unreadCount: number }>(`/notifications${qs ? `?${qs}` : ''}`);
+    },
+    markAsRead: (id: number) =>
+      request<Notification>(`/notifications/${id}/read`, { method: 'PATCH' }),
+    markAllAsRead: () =>
+      request<{ updatedCount: number }>('/notifications/read-all', { method: 'PATCH' }),
+    delete: (id: number) =>
+      request<{ message: string }>(`/notifications/${id}`, { method: 'DELETE' }),
+  },
+  users: {
+    getAll: (params?: { search?: string; limit?: number }) => {
+      const query = new URLSearchParams();
+      if (params?.search) query.append('search', params.search);
+      if (params?.limit) query.append('limit', params.limit.toString());
+      const qs = query.toString();
+      return request<User[]>(`/users${qs ? `?${qs}` : ''}`);
+    },
   },
 };
 

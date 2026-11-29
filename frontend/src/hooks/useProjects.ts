@@ -139,15 +139,21 @@ export function useProjects(
     setIsMembersModalOpen(true);
   };
 
-  const handleAddMember = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProjectId || !newMemberEmail.trim()) return;
+  const handleAddMember = async (
+    e?: React.FormEvent,
+    customPayload?: { userId?: number; email?: string; role?: ProjectRole }
+  ) => {
+    e?.preventDefault();
+    if (!selectedProjectId) return;
+    const payload = customPayload || {
+      email: newMemberEmail.trim(),
+      role: newMemberRole,
+    };
+    if (!payload.userId && !payload.email) return;
+
     try {
       setMembersModalError(null);
-      await api.projects.addMember(selectedProjectId, {
-        email: newMemberEmail.trim(),
-        role: newMemberRole,
-      });
+      await api.projects.addMember(selectedProjectId, payload);
       setNewMemberEmail('');
       setNewMemberRole('MEMBER');
       showToast('Dodano nowego członka do zespołu', 'success');
@@ -186,6 +192,27 @@ export function useProjects(
     });
   };
 
+  const handleCreateTag = useCallback(
+    async (projectId: number, name: string, color: string) => {
+      try {
+        const newTag = await api.projects.createTag(projectId, { name, color });
+        showToast(`Tag "${newTag.name}" został utworzony`, 'success');
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.id === projectId
+              ? { ...p, tags: [...(p.tags || []), newTag] }
+              : p
+          )
+        );
+        return newTag;
+      } catch (err: any) {
+        showToast(err.message || 'Błąd tworzenia tagu', 'error');
+        return null;
+      }
+    },
+    [showToast]
+  );
+
   return {
     projects,
     setProjects,
@@ -194,6 +221,7 @@ export function useProjects(
     activeProject,
     isOwnerOfActiveProject,
     loadProjects,
+    handleCreateTag,
     // New project modal
     isNewProjectModalOpen,
     setIsNewProjectModalOpen,

@@ -11,6 +11,7 @@ export function useTasks(
   const [tasks, setTasks] = useState<Task[]>([]);
   const [taskFilter, setTaskFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | Priority>('ALL');
+  const [tagFilter, setTagFilter] = useState<number | 'ALL'>('ALL');
   const [assignedToMeOnly, setAssignedToMeOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'createdAt' | 'dueDate' | 'priority' | 'title'>('createdAt');
@@ -30,6 +31,7 @@ export function useTasks(
   const [newTaskDueDate, setNewTaskDueDate] = useState('');
   const [newTaskProjectId, setNewTaskProjectId] = useState<number | ''>('');
   const [newTaskAssignedToId, setNewTaskAssignedToId] = useState<number | ''>('');
+  const [newTaskTagIds, setNewTaskTagIds] = useState<number[]>([]);
 
   // Edit task modal state
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -40,6 +42,7 @@ export function useTasks(
   const [editTaskProjectId, setEditTaskProjectId] = useState<number | ''>('');
   const [editTaskAssignedToId, setEditTaskAssignedToId] = useState<number | ''>('');
   const [editTaskCompleted, setEditTaskCompleted] = useState(false);
+  const [editTaskTagIds, setEditTaskTagIds] = useState<number[]>([]);
 
   // Drag and drop state
   const [draggedTaskId, setDraggedTaskId] = useState<number | null>(null);
@@ -81,6 +84,9 @@ export function useTasks(
       if (priorityFilter !== 'ALL') {
         params.priority = priorityFilter;
       }
+      if (tagFilter !== 'ALL') {
+        params.tagId = tagFilter;
+      }
       if (assignedToMeOnly) {
         params.assignedToMe = true;
       }
@@ -99,6 +105,7 @@ export function useTasks(
     selectedProjectId,
     taskFilter,
     priorityFilter,
+    tagFilter,
     assignedToMeOnly,
     searchQuery,
     sortBy,
@@ -155,6 +162,7 @@ export function useTasks(
         dueDate: formattedDueDate,
         projectId: Number(newTaskProjectId),
         assignedToId: newTaskAssignedToId !== '' ? Number(newTaskAssignedToId) : null,
+        tagIds: newTaskTagIds.length > 0 ? newTaskTagIds : undefined,
       });
 
       setNewTaskTitle('');
@@ -162,6 +170,7 @@ export function useTasks(
       setNewTaskPriority('MEDIUM');
       setNewTaskDueDate('');
       setNewTaskAssignedToId('');
+      setNewTaskTagIds([]);
       setIsQuickTaskModalOpen(false);
       showToast('Zadanie dodane pomyślnie', 'success');
       await loadTasks();
@@ -240,6 +249,7 @@ export function useTasks(
     setEditTaskProjectId(task.projectId);
     setEditTaskAssignedToId(task.assignedToId || '');
     setEditTaskCompleted(task.completed);
+    setEditTaskTagIds(task.tags ? task.tags.map((t) => t.id) : []);
     setNewCommentText('');
     loadTaskComments(task.id);
   };
@@ -262,6 +272,7 @@ export function useTasks(
         projectId: Number(editTaskProjectId),
         assignedToId: editTaskAssignedToId !== '' ? Number(editTaskAssignedToId) : null,
         completed: editTaskCompleted,
+        tagIds: editTaskTagIds,
       });
 
       setEditingTask(null);
@@ -381,6 +392,8 @@ export function useTasks(
     setTaskFilter,
     priorityFilter,
     setPriorityFilter,
+    tagFilter,
+    setTagFilter,
     assignedToMeOnly,
     setAssignedToMeOnly,
     searchQuery,
@@ -422,6 +435,8 @@ export function useTasks(
     setNewTaskProjectId,
     newTaskAssignedToId,
     setNewTaskAssignedToId,
+    newTaskTagIds,
+    setNewTaskTagIds,
     handleCreateTask,
     // Edit task modal
     editingTask,
@@ -438,6 +453,8 @@ export function useTasks(
     setEditTaskProjectId,
     editTaskAssignedToId,
     setEditTaskAssignedToId,
+    editTaskTagIds,
+    setEditTaskTagIds,
     editTaskCompleted,
     setEditTaskCompleted,
     handleOpenEditTask,

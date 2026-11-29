@@ -16,12 +16,15 @@ import { EditTaskModal } from './components/modals/EditTaskModal';
 import { ProjectModal } from './components/modals/ProjectModal';
 import { ProjectMembersModal } from './components/modals/ProjectMembersModal';
 import { UserSettingsModal } from './components/modals/UserSettingsModal';
-import { createEventSource } from './api';
+import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
+import { NotificationDropdown } from './components/notifications/NotificationDropdown';
+import { createEventSource, api } from './api';
 
 import { useToast } from './hooks/useToast';
 import { useAuth } from './hooks/useAuth';
 import { useProjects } from './hooks/useProjects';
 import { useTasks } from './hooks/useTasks';
+import { useNotifications } from './hooks/useNotifications';
 
 export function App() {
   const { toasts, showToast, removeToast, confirmDialog, setConfirmDialog } = useToast();
@@ -35,7 +38,20 @@ export function App() {
   const [activeView, setActiveView] = useState<'list' | 'kanban' | 'calendar'>('list');
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Globalny skrót klawiszowy ⌘K / Ctrl+K
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   // Projects domain hook
   const projectsHook = useProjects(user, showToast, setConfirmDialog);
@@ -43,15 +59,20 @@ export function App() {
   // Tasks domain hook
   const tasksHook = useTasks(projectsHook.selectedProjectId, showToast, setConfirmDialog);
 
+  // Notifications domain hook
+  const notificationsHook = useNotifications(showToast);
+
   const { loadProjects, projects, setIsNewProjectModalOpen, setEditingProject, setIsMembersModalOpen } = projectsHook;
   const { loadTasks, newTaskProjectId, setNewTaskProjectId, setIsQuickTaskModalOpen, setEditingTask } = tasksHook;
+  const { loadNotifications, handleIncomingNotification } = notificationsHook;
 
   // When user is authenticated, load data
   useEffect(() => {
     if (user) {
       loadProjects();
+      loadNotifications();
     }
-  }, [user, loadProjects]);
+  }, [user, loadProjects, loadNotifications]);
 
   useEffect(() => {
     if (user) {
@@ -89,6 +110,15 @@ export function App() {
       loadProjects();
     };
 
+    const onNotificationNew = (event: MessageEvent) => {
+      try {
+        const notif = JSON.parse(event.data);
+        handleIncomingNotification(notif);
+      } catch (err) {
+        console.error('Błąd parsowania SSE notification:new', err);
+      }
+    };
+
     es.addEventListener('task:created', onTaskEvent);
     es.addEventListener('task:updated', onTaskEvent);
     es.addEventListener('task:deleted', onTaskEvent);
@@ -97,11 +127,12 @@ export function App() {
     es.addEventListener('project:updated', onProjectEvent);
     es.addEventListener('project:members_updated', onProjectEvent);
     es.addEventListener('project:deleted', onProjectEvent);
+    es.addEventListener('notification:new', onNotificationNew);
 
     return () => {
       es.close();
     };
-  }, [user, loadTasks, loadProjects]);
+  }, [user, loadTasks, loadProjects, handleIncomingNotification]);
 
   // Keyboard shortcut listener (Cmd+K / Ctrl+K and Escape)
   useEffect(() => {
@@ -144,16 +175,28 @@ export function App() {
     );
   }
 
-  // Wyliczanie dostępnych przypisań
+  // Wyliczanie dostępnych przypisań oraz tagów
   const quickTaskProject = projectsHook.projects.find(
     (p) => p.id === Number(tasksHook.newTaskProjectId)
   );
   const availableAssignees = quickTaskProject?.members || [];
+  const quickTaskAvailableTags = quickTaskProject?.tags || [];
 
   const editTaskSelectedProject = projectsHook.projects.find(
     (p) => p.id === Number(tasksHook.editTaskProjectId)
   );
   const editTaskAvailableAssignees = editTaskSelectedProject?.members || [];
+  const editTaskAvailableTags = editTaskSelectedProject?.tags || [];
+
+  const filterAvailableTags = projectsHook.selectedProjectId
+    ? projectsHook.activeProject?.tags || []
+    : Array.from(
+        new Map(
+          projectsHook.projects
+            .flatMap((p) => p.tags || [])
+            .map((t) => [t.id, t])
+        ).values()
+      );
 
   return (
     <div className="app-shell app-layout">
@@ -189,6 +232,36 @@ export function App() {
           onSearchChange={tasksHook.setSearchQuery}
           onQuickTaskOpen={() => tasksHook.setIsQuickTaskModalOpen(true)}
           onSelectAllProjects={() => projectsHook.setSelectedProjectId(null)}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          unreadNotificationsCount={notificationsHook.unreadCount}
+          onToggleNotifications={() =>
+            notificationsHook.setIsDropdownOpen(!notificationsHook.isDropdownOpen)
+          }
+          notificationDropdownNode={
+            <NotificationDropdown
+              isOpen={notificationsHook.isDropdownOpen}
+              onClose={() => notificationsHook.setIsDropdownOpen(false)}
+              notifications={notificationsHook.notifications}
+              unreadCount={notificationsHook.unreadCount}
+              onMarkAsRead={notificationsHook.handleMarkAsRead}
+              onMarkAllAsRead={notificationsHook.handleMarkAllAsRead}
+              onDeleteNotification={notificationsHook.handleDeleteNotification}
+              onOpenTaskById={async (taskId) => {
+                const existing = tasksHook.tasks.find((t) => t.id === taskId);
+                if (existing) {
+                  tasksHook.handleOpenEditTask(existing);
+                } else {
+                  try {
+                    const fetched = await api.tasks.getById(taskId);
+                    tasksHook.handleOpenEditTask(fetched);
+                  } catch (err: any) {
+                    showToast(err.message || 'Nie udało się pobrać zadania', 'error');
+                  }
+                }
+              }}
+              onSelectProjectById={(projId) => projectsHook.setSelectedProjectId(projId)}
+            />
+          }
           searchInputRef={searchInputRef}
           showToast={showToast}
           isViewer={projectsHook.isViewerOfActiveProject}
@@ -217,6 +290,9 @@ export function App() {
             onToggleAssignedToMe={() => tasksHook.setAssignedToMeOnly(!tasksHook.assignedToMeOnly)}
             priorityFilter={tasksHook.priorityFilter}
             onPriorityFilterChange={tasksHook.setPriorityFilter}
+            tagFilter={tasksHook.tagFilter}
+            onTagFilterChange={tasksHook.setTagFilter}
+            availableTags={filterAvailableTags}
             sortBy={tasksHook.sortBy}
             sortOrder={tasksHook.sortOrder}
             onSortChange={(sb, so) => {
@@ -245,6 +321,7 @@ export function App() {
               onDeleteTask={tasksHook.handleDeleteTask}
               isOverdue={tasksHook.isOverdue}
               formatDate={tasksHook.formatDate}
+              onOpenMembersModal={projectsHook.handleOpenMembersModal}
             />
           )}
 
@@ -304,6 +381,13 @@ export function App() {
         assignedToId={tasksHook.newTaskAssignedToId}
         setAssignedToId={tasksHook.setNewTaskAssignedToId}
         availableAssignees={availableAssignees}
+        selectedTagIds={tasksHook.newTaskTagIds}
+        setSelectedTagIds={tasksHook.setNewTaskTagIds}
+        availableTags={quickTaskAvailableTags}
+        onCreateTag={(name, color) =>
+          projectsHook.handleCreateTag(Number(tasksHook.newTaskProjectId), name, color)
+        }
+        onOpenMembersModal={projectsHook.handleOpenMembersModal}
       />
 
       <EditTaskModal
@@ -323,6 +407,13 @@ export function App() {
         completed={tasksHook.editTaskCompleted}
         setCompleted={tasksHook.setEditTaskCompleted}
         availableAssignees={editTaskAvailableAssignees}
+        selectedTagIds={tasksHook.editTaskTagIds}
+        setSelectedTagIds={tasksHook.setEditTaskTagIds}
+        availableTags={editTaskAvailableTags}
+        onCreateTag={(name, color) =>
+          projectsHook.handleCreateTag(Number(tasksHook.editTaskProjectId), name, color)
+        }
+        onOpenMembersModal={projectsHook.handleOpenMembersModal}
         taskComments={tasksHook.taskComments}
         loadingComments={tasksHook.loadingComments}
         newCommentText={tasksHook.newCommentText}
@@ -388,12 +479,25 @@ export function App() {
           currentUser={user}
           onUserUpdated={(updatedUser) => {
             setUser(updatedUser);
-            loadProjects();
-            loadTasks();
+            projectsHook.loadProjects();
+            tasksHook.loadTasks();
           }}
           showToast={showToast}
         />
       )}
+
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        onOpenTask={(task) => tasksHook.handleOpenEditTask(task)}
+        onSelectProject={(projId) => projectsHook.setSelectedProjectId(projId)}
+        onSelectTagFilter={(projId, tagId) => {
+          projectsHook.setSelectedProjectId(projId);
+          tasksHook.setTagFilter(tagId);
+        }}
+        onQuickTaskOpen={() => tasksHook.setIsQuickTaskModalOpen(true)}
+        projects={projectsHook.projects}
+      />
     </div>
   );
 }
