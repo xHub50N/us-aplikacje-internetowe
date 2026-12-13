@@ -1,5 +1,5 @@
 import React from 'react';
-import { Project, Priority, Tag } from '../../api';
+import { Project, Priority, Tag, SprintSummary } from '../../api';
 import { UserCheck, RefreshCw, List, Kanban, Calendar } from 'lucide-react';
 
 interface TaskFilterBarProps {
@@ -13,6 +13,9 @@ interface TaskFilterBarProps {
   tagFilter?: number | 'ALL';
   onTagFilterChange?: (tagId: number | 'ALL') => void;
   availableTags?: Tag[];
+  sprintFilter?: number | 'ALL' | 'none';
+  onSprintFilterChange?: (sprintId: number | 'ALL' | 'none') => void;
+  availableSprints?: SprintSummary[];
   sortBy: 'createdAt' | 'dueDate' | 'priority' | 'title';
   sortOrder: 'desc' | 'asc';
   onSortChange: (sortBy: 'createdAt' | 'dueDate' | 'priority' | 'title', sortOrder: 'desc' | 'asc') => void;
@@ -39,6 +42,9 @@ export const TaskFilterBar: React.FC<TaskFilterBarProps> = ({
   tagFilter = 'ALL',
   onTagFilterChange,
   availableTags = [],
+  sprintFilter = 'ALL',
+  onSprintFilterChange,
+  availableSprints = [],
   sortBy,
   sortOrder,
   onSortChange,
@@ -111,6 +117,27 @@ export const TaskFilterBar: React.FC<TaskFilterBarProps> = ({
               {availableTags.map((tag) => (
                 <option key={tag.id} value={tag.id}>
                   🏷️ {tag.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Filtr sprintów */}
+          {onSprintFilterChange && (
+            <select
+              className="filter-dropdown-select"
+              value={sprintFilter}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const val = raw === 'ALL' ? 'ALL' : raw === 'none' ? 'none' : Number(raw);
+                onSprintFilterChange(val);
+              }}
+            >
+              <option value="ALL">Sprint: Wszystkie</option>
+              <option value="none">Backlog (bez sprintu)</option>
+              {availableSprints.map((sp) => (
+                <option key={sp.id} value={sp.id}>
+                  🏁 {sp.name} {sp.status === 'ACTIVE' ? '(Aktywny)' : sp.status === 'COMPLETED' ? '(Zakończony)' : ''}
                 </option>
               ))}
             </select>

@@ -5,10 +5,10 @@ import { prisma } from '../lib/prisma.js';
 
 describe('Projects API Integration Tests', () => {
   let ownerToken: string;
-  let ownerUser: { id: number; email: string };
+  let ownerUser: { id: number; email: string; name: string };
   let memberToken: string;
-  let memberUser: { id: number; email: string };
-  let viewerUser: { id: number; email: string };
+  let memberUser: { id: number; email: string; name: string };
+  let viewerUser: { id: number; email: string; name: string };
 
   let testProjectId: number;
 

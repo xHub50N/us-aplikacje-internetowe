@@ -15,6 +15,9 @@ import {
   createTagSchema,
   updateTagSchema,
   projectTagParamsSchema,
+  createSprintSchema,
+  updateSprintSchema,
+  projectSprintParamsSchema,
 } from '../schemas/index.js';
 
 export const projectsRouter = Router();
@@ -63,6 +66,17 @@ projectsRouter.get('/', async (req, res, next) => {
           },
         },
         tags: true,
+        sprints: {
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            startDate: true,
+            endDate: true,
+            projectId: true,
+          },
+        },
         _count: {
           select: { tasks: true, members: true },
         },
@@ -563,6 +577,302 @@ projectsRouter.delete(
       sseManager.broadcast('project:tags_updated', { projectId });
 
       res.json({ message: 'Tag deleted successfully' });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/projects/:id/sprints - lista sprintów w projekcie
+projectsRouter.get(
+  '/:id/sprints',
+  validate({ params: numericIdParamSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+
+      const sprints = await prisma.sprint.findMany({
+        where: { projectId },
+        orderBy: { createdAt: 'desc' },
+        include: {
+          project: { select: { id: true, name: true } },
+          tasks: {
+            orderBy: [{ completed: 'asc' }, { createdAt: 'desc' }],
+            select: {
+              id: true,
+              title: true,
+              completed: true,
+              priority: true,
+              dueDate: true,
+              projectId: true,
+              assignedToId: true,
+              assignedTo: {
+                select: { id: true, name: true, email: true, avatarUrl: true },
+              },
+            },
+          },
+        },
+      });
+
+      const formatted = sprints.map((sprint) => {
+        const totalTasks = sprint.tasks.length;
+        const completedTasks = sprint.tasks.filter((t) => t.completed).length;
+        return {
+          ...sprint,
+          stats: {
+            totalTasks,
+            completedTasks,
+            activeTasks: totalTasks - completedTasks,
+            completionRate: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
+          },
+        };
+      });
+
+      res.json(formatted);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /api/projects/:id/sprints - utworzenie nowego sprintu (tylko OWNER i MEMBER)
+projectsRouter.post(
+  '/:id/sprints',
+  validate({ params: numericIdParamSchema, body: createSprintSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+    const { name, goal, startDate, endDate, status } = req.body;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+      if (membership.role === 'VIEWER') {
+        throw AppError.forbidden('Viewers cannot create sprints');
+      }
+
+      const sprint = await prisma.sprint.create({
+        data: {
+          name,
+          goal: goal ?? null,
+          startDate: startDate ?? null,
+          endDate: endDate ?? null,
+          status: status ?? 'PLANNED',
+          projectId,
+        },
+        include: {
+          project: { select: { id: true, name: true } },
+          tasks: {
+            select: {
+              id: true,
+              title: true,
+              completed: true,
+              priority: true,
+              dueDate: true,
+              projectId: true,
+              assignedToId: true,
+              assignedTo: {
+                select: { id: true, name: true, email: true, avatarUrl: true },
+              },
+            },
+          },
+        },
+      });
+
+      const formatted = {
+        ...sprint,
+        stats: {
+          totalTasks: 0,
+          completedTasks: 0,
+          activeTasks: 0,
+          completionRate: 0,
+        },
+      };
+
+      sseManager.broadcast('sprint:created', { sprint: formatted, projectId });
+
+      res.status(201).json(formatted);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// PATCH /api/projects/:id/sprints/:sprintId - aktualizacja sprintu (tylko OWNER i MEMBER)
+projectsRouter.patch(
+  '/:id/sprints/:sprintId',
+  validate({ params: projectSprintParamsSchema, body: updateSprintSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+    const sprintId = req.params.sprintId as unknown as number;
+    const { name, goal, startDate, endDate, status, moveIncompleteToBacklog } = req.body;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+      if (membership.role === 'VIEWER') {
+        throw AppError.forbidden('Viewers cannot update sprints');
+      }
+
+      const existing = await prisma.sprint.findUnique({
+        where: { id: sprintId },
+      });
+      if (!existing || existing.projectId !== projectId) {
+        throw AppError.notFound('Sprint not found in this project');
+      }
+
+      // Weryfikacja dat w połączeniu z istniejącymi wartościami
+      const finalStartDate = startDate !== undefined ? startDate : existing.startDate;
+      const finalEndDate = endDate !== undefined ? endDate : existing.endDate;
+      if (finalStartDate && finalEndDate && finalEndDate < finalStartDate) {
+        throw AppError.badRequest('End date must be on or after start date');
+      }
+
+      // Jeśli kończymy sprint i wybrano przeniesienie nieukończonych zadań do backlogu
+      if (status === 'COMPLETED' && moveIncompleteToBacklog) {
+        await prisma.task.updateMany({
+          where: {
+            sprintId,
+            completed: false,
+          },
+          data: {
+            sprintId: null,
+          },
+        });
+      }
+
+      const updatedSprint = await prisma.sprint.update({
+        where: { id: sprintId },
+        data: {
+          ...(name !== undefined ? { name } : {}),
+          ...(goal !== undefined ? { goal: goal ?? null } : {}),
+          ...(startDate !== undefined ? { startDate: startDate ?? null } : {}),
+          ...(endDate !== undefined ? { endDate: endDate ?? null } : {}),
+          ...(status !== undefined ? { status } : {}),
+        },
+        include: {
+          project: { select: { id: true, name: true } },
+          tasks: {
+            orderBy: [{ completed: 'asc' }, { createdAt: 'desc' }],
+            select: {
+              id: true,
+              title: true,
+              completed: true,
+              priority: true,
+              dueDate: true,
+              projectId: true,
+              assignedToId: true,
+              assignedTo: {
+                select: { id: true, name: true, email: true, avatarUrl: true },
+              },
+            },
+          },
+        },
+      });
+
+      const totalTasks = updatedSprint.tasks.length;
+      const completedTasks = updatedSprint.tasks.filter((t) => t.completed).length;
+      const formatted = {
+        ...updatedSprint,
+        stats: {
+          totalTasks,
+          completedTasks,
+          activeTasks: totalTasks - completedTasks,
+          completionRate: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
+        },
+      };
+
+      sseManager.broadcast('sprint:updated', { sprint: formatted, projectId });
+      if (status === 'COMPLETED' && moveIncompleteToBacklog) {
+        sseManager.broadcast('task:updated', { projectId });
+      }
+
+      res.json(formatted);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// DELETE /api/projects/:id/sprints/:sprintId - usunięcie sprintu (tylko OWNER i MEMBER)
+projectsRouter.delete(
+  '/:id/sprints/:sprintId',
+  validate({ params: projectSprintParamsSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+    const sprintId = req.params.sprintId as unknown as number;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+      if (membership.role === 'VIEWER') {
+        throw AppError.forbidden('Viewers cannot delete sprints');
+      }
+
+      const existing = await prisma.sprint.findUnique({
+        where: { id: sprintId },
+      });
+      if (!existing || existing.projectId !== projectId) {
+        throw AppError.notFound('Sprint not found in this project');
+      }
+
+      await prisma.sprint.delete({
+        where: { id: sprintId },
+      });
+
+      sseManager.broadcast('sprint:deleted', { sprintId, projectId });
+      sseManager.broadcast('task:updated', { projectId });
+
+      res.json({ message: 'Sprint deleted successfully' });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/projects/:id/activity - ostatnia historia aktywności w projekcie
+projectsRouter.get(
+  '/:id/activity',
+  validate({ params: numericIdParamSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const projectId = req.params.id as unknown as number;
+
+    try {
+      const membership = await getProjectMembership(projectId, userId);
+      if (!membership) {
+        throw AppError.notFound('Project not found');
+      }
+
+      const activities = await prisma.activityLog.findMany({
+        where: { projectId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: {
+          user: {
+            select: { id: true, name: true, email: true, avatarUrl: true },
+          },
+          task: {
+            select: { id: true, title: true },
+          },
+        },
+      });
+
+      res.json(activities);
     } catch (error) {
       next(error);
     }

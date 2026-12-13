@@ -17,6 +17,8 @@ import { ProjectModal } from './components/modals/ProjectModal';
 import { ProjectMembersModal } from './components/modals/ProjectMembersModal';
 import { UserSettingsModal } from './components/modals/UserSettingsModal';
 import { CommandPaletteModal } from './components/modals/CommandPaletteModal';
+import { SprintModal } from './components/modals/SprintModal';
+import { SprintsView } from './components/sprints/SprintsView';
 import { NotificationDropdown } from './components/notifications/NotificationDropdown';
 import { createEventSource, api } from './api';
 
@@ -25,6 +27,7 @@ import { useAuth } from './hooks/useAuth';
 import { useProjects } from './hooks/useProjects';
 import { useTasks } from './hooks/useTasks';
 import { useNotifications } from './hooks/useNotifications';
+import { useSprints } from './hooks/useSprints';
 
 export function App() {
   const { toasts, showToast, removeToast, confirmDialog, setConfirmDialog } = useToast();
@@ -66,6 +69,17 @@ export function App() {
   const { loadTasks, newTaskProjectId, setNewTaskProjectId, setIsQuickTaskModalOpen, setEditingTask } = tasksHook;
   const { loadNotifications, handleIncomingNotification } = notificationsHook;
 
+  // Sprints domain hook
+  const sprintsHook = useSprints(
+    projectsHook.selectedProjectId,
+    showToast,
+    setConfirmDialog,
+    async () => {
+      await Promise.all([loadProjects(), loadTasks()]);
+    }
+  );
+  const { loadSprints } = sprintsHook;
+
   // When user is authenticated, load data
   useEffect(() => {
     if (user) {
@@ -77,8 +91,9 @@ export function App() {
   useEffect(() => {
     if (user) {
       loadTasks();
+      loadSprints();
     }
-  }, [user, loadTasks]);
+  }, [user, loadTasks, loadSprints]);
 
   // If projects load and no default project is set in quick task modal, initialize it
   useEffect(() => {
@@ -104,9 +119,16 @@ export function App() {
 
     const onTaskEvent = () => {
       loadTasks();
+      loadSprints();
     };
 
     const onProjectEvent = () => {
+      loadProjects();
+      loadSprints();
+    };
+
+    const onSprintEvent = () => {
+      loadSprints();
       loadProjects();
     };
 
@@ -127,12 +149,15 @@ export function App() {
     es.addEventListener('project:updated', onProjectEvent);
     es.addEventListener('project:members_updated', onProjectEvent);
     es.addEventListener('project:deleted', onProjectEvent);
+    es.addEventListener('sprint:created', onSprintEvent);
+    es.addEventListener('sprint:updated', onSprintEvent);
+    es.addEventListener('sprint:deleted', onSprintEvent);
     es.addEventListener('notification:new', onNotificationNew);
 
     return () => {
       es.close();
     };
-  }, [user, loadTasks, loadProjects, handleIncomingNotification]);
+  }, [user, loadTasks, loadProjects, loadSprints, handleIncomingNotification]);
 
   // Keyboard shortcut listener (Cmd+K / Ctrl+K and Escape)
   useEffect(() => {
@@ -175,18 +200,20 @@ export function App() {
     );
   }
 
-  // Wyliczanie dostępnych przypisań oraz tagów
+  // Wyliczanie dostępnych przypisań, tagów oraz sprintów
   const quickTaskProject = projectsHook.projects.find(
     (p) => p.id === Number(tasksHook.newTaskProjectId)
   );
   const availableAssignees = quickTaskProject?.members || [];
   const quickTaskAvailableTags = quickTaskProject?.tags || [];
+  const quickTaskAvailableSprints = quickTaskProject?.sprints || [];
 
   const editTaskSelectedProject = projectsHook.projects.find(
     (p) => p.id === Number(tasksHook.editTaskProjectId)
   );
   const editTaskAvailableAssignees = editTaskSelectedProject?.members || [];
   const editTaskAvailableTags = editTaskSelectedProject?.tags || [];
+  const editTaskAvailableSprints = editTaskSelectedProject?.sprints || [];
 
   const filterAvailableTags = projectsHook.selectedProjectId
     ? projectsHook.activeProject?.tags || []
@@ -197,6 +224,30 @@ export function App() {
             .map((t) => [t.id, t])
         ).values()
       );
+
+  const filterAvailableSprints = projectsHook.selectedProjectId
+    ? projectsHook.activeProject?.sprints || []
+    : Array.from(
+        new Map(
+          projectsHook.projects
+            .flatMap((p) => p.sprints || [])
+            .map((s) => [s.id, s])
+        ).values()
+      );
+
+  const openTaskById = async (taskId: number) => {
+    const existing = tasksHook.tasks.find((t) => t.id === taskId);
+    if (existing) {
+      tasksHook.handleOpenEditTask(existing);
+    } else {
+      try {
+        const fetched = await api.tasks.getById(taskId);
+        tasksHook.handleOpenEditTask(fetched);
+      } catch (err: any) {
+        showToast(err.message || 'Nie udało się pobrać zadania', 'error');
+      }
+    }
+  };
 
   return (
     <div className="app-shell app-layout">
@@ -268,98 +319,136 @@ export function App() {
         />
 
         <main className="workspace-content app-workspace">
-          <TaskStatsHeader
-            activeProject={projectsHook.activeProject}
-            totalTasksCount={tasksHook.totalTasksCount}
-            completedTasksCount={tasksHook.completedTasksCount}
-            activeTasksCount={tasksHook.activeTasksCount}
-            highPriorityCount={tasksHook.highPriorityCount}
-            overdueCount={tasksHook.overdueCount}
-            completionRate={tasksHook.completionRate}
-            lowPct={tasksHook.lowPct}
-            medPct={tasksHook.medPct}
-            highPct={tasksHook.highPct}
-            compPct={tasksHook.compPct}
-          />
-
-          <TaskFilterBar
-            projects={projectsHook.projects}
-            selectedProjectId={projectsHook.selectedProjectId}
-            onSelectProject={projectsHook.setSelectedProjectId}
-            assignedToMeOnly={tasksHook.assignedToMeOnly}
-            onToggleAssignedToMe={() => tasksHook.setAssignedToMeOnly(!tasksHook.assignedToMeOnly)}
-            priorityFilter={tasksHook.priorityFilter}
-            onPriorityFilterChange={tasksHook.setPriorityFilter}
-            tagFilter={tasksHook.tagFilter}
-            onTagFilterChange={tasksHook.setTagFilter}
-            availableTags={filterAvailableTags}
-            sortBy={tasksHook.sortBy}
-            sortOrder={tasksHook.sortOrder}
-            onSortChange={(sb, so) => {
-              tasksHook.setSortBy(sb);
-              tasksHook.setSortOrder(so);
-            }}
-            onRefresh={handleRefresh}
-            isSyncing={isSyncing}
-            taskFilter={tasksHook.taskFilter}
-            onTaskFilterChange={tasksHook.setTaskFilter}
-            activeView={activeView}
-            onViewChange={setActiveView}
-            totalTasks={tasksHook.totalTasks}
-            activeTasksCount={tasksHook.activeTasksCount}
-            highPriorityCount={tasksHook.highPriorityCount}
-            completedTasksCount={tasksHook.completedTasksCount}
-          />
-
-          {activeView === 'list' && (
-            <TaskBacklogTable
-              tasks={tasksHook.tasks}
+          {activeNav === 'sprints' ? (
+            <SprintsView
+              sprints={sprintsHook.sprints}
+              loading={sprintsHook.loadingSprints}
               projects={projectsHook.projects}
-              onToggleTask={tasksHook.handleToggleTask}
-              onOpenEditTask={tasksHook.handleOpenEditTask}
-              onAssigneeChange={tasksHook.handleAssigneeChange}
-              onDeleteTask={tasksHook.handleDeleteTask}
-              isOverdue={tasksHook.isOverdue}
-              formatDate={tasksHook.formatDate}
-              onOpenMembersModal={projectsHook.handleOpenMembersModal}
+              selectedProjectId={projectsHook.selectedProjectId}
+              onSelectProject={projectsHook.setSelectedProjectId}
+              isViewer={projectsHook.isViewerOfActiveProject}
+              onCreateSprint={sprintsHook.handleOpenCreateSprint}
+              onEditSprint={sprintsHook.handleOpenEditSprint}
+              onStartSprint={sprintsHook.handleStartSprint}
+              onCompleteSprint={sprintsHook.handleCompleteSprint}
+              onDeleteSprint={sprintsHook.handleDeleteSprint}
+              onOpenSprintInKanban={(sprint) => {
+                projectsHook.setSelectedProjectId(sprint.projectId);
+                tasksHook.setSprintFilter(sprint.id);
+                setActiveNav('kanban');
+                setActiveView('kanban');
+              }}
+              onOpenTaskById={openTaskById}
+              onToggleSprintTask={async (taskId, currentCompleted) => {
+                try {
+                  await api.tasks.update(taskId, { completed: !currentCompleted });
+                  await Promise.all([sprintsHook.loadSprints(), tasksHook.loadTasks()]);
+                } catch (err: any) {
+                  showToast(err.message || 'Błąd zmiany statusu zadania', 'error');
+                }
+              }}
+              onRemoveTaskFromSprint={sprintsHook.handleRemoveTaskFromSprint}
+              onAssignTaskToSprint={sprintsHook.handleAssignTaskToSprint}
             />
-          )}
+          ) : (
+            <>
+              <TaskStatsHeader
+                activeProject={projectsHook.activeProject}
+                totalTasksCount={tasksHook.totalTasksCount}
+                completedTasksCount={tasksHook.completedTasksCount}
+                activeTasksCount={tasksHook.activeTasksCount}
+                highPriorityCount={tasksHook.highPriorityCount}
+                overdueCount={tasksHook.overdueCount}
+                completionRate={tasksHook.completionRate}
+                lowPct={tasksHook.lowPct}
+                medPct={tasksHook.medPct}
+                highPct={tasksHook.highPct}
+                compPct={tasksHook.compPct}
+              />
 
-          {activeView === 'kanban' && (
-            <KanbanBoard
-              tasks={tasksHook.tasks}
-              draggedTaskId={tasksHook.draggedTaskId}
-              setDraggedTaskId={tasksHook.setDraggedTaskId}
-              dragOverColumn={tasksHook.dragOverColumn}
-              setDragOverColumn={tasksHook.setDragOverColumn}
-              onKanbanDrop={tasksHook.handleKanbanDrop}
-              onOpenEditTask={tasksHook.handleOpenEditTask}
-              onToggleTask={tasksHook.handleToggleTask}
-              formatDate={tasksHook.formatDate}
-            />
-          )}
+              <TaskFilterBar
+                projects={projectsHook.projects}
+                selectedProjectId={projectsHook.selectedProjectId}
+                onSelectProject={projectsHook.setSelectedProjectId}
+                assignedToMeOnly={tasksHook.assignedToMeOnly}
+                onToggleAssignedToMe={() => tasksHook.setAssignedToMeOnly(!tasksHook.assignedToMeOnly)}
+                priorityFilter={tasksHook.priorityFilter}
+                onPriorityFilterChange={tasksHook.setPriorityFilter}
+                tagFilter={tasksHook.tagFilter}
+                onTagFilterChange={tasksHook.setTagFilter}
+                availableTags={filterAvailableTags}
+                sprintFilter={tasksHook.sprintFilter}
+                onSprintFilterChange={tasksHook.setSprintFilter}
+                availableSprints={filterAvailableSprints}
+                sortBy={tasksHook.sortBy}
+                sortOrder={tasksHook.sortOrder}
+                onSortChange={(sb, so) => {
+                  tasksHook.setSortBy(sb);
+                  tasksHook.setSortOrder(so);
+                }}
+                onRefresh={handleRefresh}
+                isSyncing={isSyncing}
+                taskFilter={tasksHook.taskFilter}
+                onTaskFilterChange={tasksHook.setTaskFilter}
+                activeView={activeView}
+                onViewChange={setActiveView}
+                totalTasks={tasksHook.totalTasks}
+                activeTasksCount={tasksHook.activeTasksCount}
+                highPriorityCount={tasksHook.highPriorityCount}
+                completedTasksCount={tasksHook.completedTasksCount}
+              />
 
-          {activeView === 'calendar' && (
-            <CalendarView
-              tasks={tasksHook.tasks}
-              onOpenEditTask={tasksHook.handleOpenEditTask}
-              onToggleTask={tasksHook.handleToggleTask}
-              isOverdue={tasksHook.isOverdue}
-              formatDate={tasksHook.formatDate}
-            />
-          )}
+              {activeView === 'list' && (
+                <TaskBacklogTable
+                  tasks={tasksHook.tasks}
+                  projects={projectsHook.projects}
+                  onToggleTask={tasksHook.handleToggleTask}
+                  onOpenEditTask={tasksHook.handleOpenEditTask}
+                  onAssigneeChange={tasksHook.handleAssigneeChange}
+                  onDeleteTask={tasksHook.handleDeleteTask}
+                  isOverdue={tasksHook.isOverdue}
+                  formatDate={tasksHook.formatDate}
+                  onOpenMembersModal={projectsHook.handleOpenMembersModal}
+                />
+              )}
 
-          <TaskPaginationFooter
-            page={tasksHook.page}
-            setPage={tasksHook.setPage}
-            limit={tasksHook.limit}
-            setLimit={tasksHook.setLimit}
-            totalTasks={tasksHook.totalTasks}
-            totalPages={tasksHook.totalPages}
-            tasksLength={tasksHook.tasks.length}
-            onRefresh={handleRefresh}
-            isSyncing={isSyncing}
-          />
+              {activeView === 'kanban' && (
+                <KanbanBoard
+                  tasks={tasksHook.tasks}
+                  draggedTaskId={tasksHook.draggedTaskId}
+                  setDraggedTaskId={tasksHook.setDraggedTaskId}
+                  dragOverColumn={tasksHook.dragOverColumn}
+                  setDragOverColumn={tasksHook.setDragOverColumn}
+                  onKanbanDrop={tasksHook.handleKanbanDrop}
+                  onOpenEditTask={tasksHook.handleOpenEditTask}
+                  onToggleTask={tasksHook.handleToggleTask}
+                  formatDate={tasksHook.formatDate}
+                />
+              )}
+
+              {activeView === 'calendar' && (
+                <CalendarView
+                  tasks={tasksHook.tasks}
+                  onOpenEditTask={tasksHook.handleOpenEditTask}
+                  onToggleTask={tasksHook.handleToggleTask}
+                  isOverdue={tasksHook.isOverdue}
+                  formatDate={tasksHook.formatDate}
+                />
+              )}
+
+              <TaskPaginationFooter
+                page={tasksHook.page}
+                setPage={tasksHook.setPage}
+                limit={tasksHook.limit}
+                setLimit={tasksHook.setLimit}
+                totalTasks={tasksHook.totalTasks}
+                totalPages={tasksHook.totalPages}
+                tasksLength={tasksHook.tasks.length}
+                onRefresh={handleRefresh}
+                isSyncing={isSyncing}
+              />
+            </>
+          )}
         </main>
       </div>
 
@@ -381,6 +470,9 @@ export function App() {
         assignedToId={tasksHook.newTaskAssignedToId}
         setAssignedToId={tasksHook.setNewTaskAssignedToId}
         availableAssignees={availableAssignees}
+        sprintId={tasksHook.newTaskSprintId}
+        setSprintId={tasksHook.setNewTaskSprintId}
+        availableSprints={quickTaskAvailableSprints}
         selectedTagIds={tasksHook.newTaskTagIds}
         setSelectedTagIds={tasksHook.setNewTaskTagIds}
         availableTags={quickTaskAvailableTags}
@@ -404,6 +496,9 @@ export function App() {
         setDueDate={tasksHook.setEditTaskDueDate}
         assignedToId={tasksHook.editTaskAssignedToId}
         setAssignedToId={tasksHook.setEditTaskAssignedToId}
+        sprintId={tasksHook.editTaskSprintId}
+        setSprintId={tasksHook.setEditTaskSprintId}
+        availableSprints={editTaskAvailableSprints}
         completed={tasksHook.editTaskCompleted}
         setCompleted={tasksHook.setEditTaskCompleted}
         availableAssignees={editTaskAvailableAssignees}
@@ -421,6 +516,14 @@ export function App() {
         isSubmittingComment={tasksHook.isSubmittingComment}
         onAddComment={tasksHook.handleAddComment}
         onDeleteComment={tasksHook.handleDeleteComment}
+        taskAttachments={tasksHook.taskAttachments}
+        loadingAttachments={tasksHook.loadingAttachments}
+        uploadingAttachment={tasksHook.uploadingAttachment}
+        onUploadAttachment={tasksHook.handleUploadAttachment}
+        onDownloadAttachment={tasksHook.handleDownloadAttachment}
+        onDeleteAttachment={tasksHook.handleDeleteAttachment}
+        taskActivities={tasksHook.taskActivities}
+        loadingActivities={tasksHook.loadingActivities}
         currentUser={user}
         activeProject={projectsHook.activeProject}
       />
@@ -465,6 +568,15 @@ export function App() {
         setNewMemberRole={projectsHook.setNewMemberRole}
         onAddMember={projectsHook.handleAddMember}
         onRemoveMember={projectsHook.handleRemoveMember}
+      />
+
+      <SprintModal
+        isOpen={sprintsHook.isSprintModalOpen}
+        onClose={() => sprintsHook.setIsSprintModalOpen(false)}
+        projects={projectsHook.projects}
+        defaultProjectId={projectsHook.selectedProjectId}
+        editingSprint={sprintsHook.editingSprint}
+        onSave={sprintsHook.handleSaveSprint}
       />
 
       <ConfirmDialog

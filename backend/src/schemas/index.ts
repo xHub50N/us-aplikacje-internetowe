@@ -108,6 +108,85 @@ export const projectTagParamsSchema = z.object({
     .transform((val) => Number(val)),
 });
 
+export const sprintStatusEnum = z.enum(['PLANNED', 'ACTIVE', 'COMPLETED']);
+
+export const createSprintSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Sprint name is required').max(150, 'Sprint name must not exceed 150 characters'),
+    goal: z.string().trim().max(1000, 'Sprint goal must not exceed 1000 characters').nullable().optional(),
+    startDate: z
+      .string()
+      .datetime({ message: 'startDate must be a valid ISO 8601 date-time string' })
+      .transform((val) => new Date(val))
+      .nullable()
+      .optional(),
+    endDate: z
+      .string()
+      .datetime({ message: 'endDate must be a valid ISO 8601 date-time string' })
+      .transform((val) => new Date(val))
+      .nullable()
+      .optional(),
+    status: sprintStatusEnum.optional(),
+  })
+  .refine(
+    (data) => {
+      if (data.startDate && data.endDate) {
+        return data.endDate >= data.startDate;
+      }
+      return true;
+    },
+    { message: 'End date must be on or after start date' }
+  );
+
+export const updateSprintSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Sprint name cannot be empty').max(150, 'Sprint name must not exceed 150 characters').optional(),
+    goal: z.string().trim().max(1000, 'Sprint goal must not exceed 1000 characters').nullable().optional(),
+    startDate: z
+      .string()
+      .datetime({ message: 'startDate must be a valid ISO 8601 date-time string' })
+      .transform((val) => new Date(val))
+      .nullable()
+      .optional(),
+    endDate: z
+      .string()
+      .datetime({ message: 'endDate must be a valid ISO 8601 date-time string' })
+      .transform((val) => new Date(val))
+      .nullable()
+      .optional(),
+    status: sprintStatusEnum.optional(),
+    moveIncompleteToBacklog: z.boolean().optional(),
+  })
+  .refine(
+    (data) => {
+      if (data.startDate && data.endDate) {
+        return data.endDate >= data.startDate;
+      }
+      return true;
+    },
+    { message: 'End date must be on or after start date' }
+  );
+
+export const projectSprintParamsSchema = z.object({
+  id: z
+    .string()
+    .regex(/^\d+$/, 'Project ID must be a positive integer')
+    .transform((val) => Number(val)),
+  sprintId: z
+    .string()
+    .regex(/^\d+$/, 'Sprint ID must be a positive integer')
+    .transform((val) => Number(val)),
+});
+
+export const sprintQuerySchema = z.object({
+  projectId: z
+    .string()
+    .regex(/^\d+$/, 'Invalid projectId query parameter')
+    .transform((val) => Number(val))
+    .optional(),
+  status: sprintStatusEnum.optional(),
+});
+
 export const priorityEnum = z.enum(['LOW', 'MEDIUM', 'HIGH']);
 
 export const createTaskSchema = z.object({
@@ -123,6 +202,7 @@ export const createTaskSchema = z.object({
     .optional(),
   projectId: z.number().int().positive('Valid projectId is required'),
   assignedToId: z.number().int().positive('Invalid assignedToId').nullable().optional(),
+  sprintId: z.number().int().positive('Invalid sprintId').nullable().optional(),
   tagIds: z.array(z.number().int().positive('Invalid tag ID')).optional(),
 });
 
@@ -139,6 +219,7 @@ export const updateTaskSchema = z.object({
     .optional(),
   projectId: z.number().int().positive('Invalid projectId').optional(),
   assignedToId: z.number().int().positive('Invalid assignedToId').nullable().optional(),
+  sprintId: z.number().int().positive('Invalid sprintId').nullable().optional(),
   tagIds: z.array(z.number().int().positive('Invalid tag ID')).optional(),
 });
 
@@ -167,6 +248,12 @@ export const taskQuerySchema = z.object({
     .regex(/^\d+$/, 'Invalid tagId query parameter')
     .transform((val) => Number(val))
     .optional(),
+  sprintId: z
+    .union([
+      z.literal('none'),
+      z.string().regex(/^\d+$/, 'Invalid sprintId query parameter').transform((val) => Number(val)),
+    ])
+    .optional(),
   search: z.string().trim().min(1).optional(),
   sortBy: z.enum(['createdAt', 'dueDate', 'title', 'priority']).optional(),
   sortOrder: z.enum(['asc', 'desc']).optional(),
@@ -182,6 +269,23 @@ export const taskQuerySchema = z.object({
 
 export const createTaskCommentSchema = z.object({
   content: z.string().trim().min(1, 'Comment content cannot be empty').max(2000, 'Comment must not exceed 2000 characters'),
+});
+
+export const createAttachmentSchema = z.object({
+  filename: z.string().trim().min(1, 'Filename is required').max(255, 'Filename too long'),
+  mimeType: z.string().trim().min(1, 'MIME type is required').max(150, 'MIME type too long'),
+  contentBase64: z.string().min(1, 'File content is required'),
+});
+
+export const taskAttachmentParamsSchema = z.object({
+  id: z
+    .string()
+    .regex(/^\d+$/, 'Task ID must be a positive integer')
+    .transform((val) => Number(val)),
+  attachmentId: z
+    .string()
+    .regex(/^\d+$/, 'Attachment ID must be a positive integer')
+    .transform((val) => Number(val)),
 });
 
 export const searchQuerySchema = z.object({

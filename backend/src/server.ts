@@ -10,6 +10,7 @@ import { tasksRouter } from './routes/tasks.js';
 import { searchRouter } from './routes/search.js';
 import { notificationsRouter } from './routes/notifications.js';
 import { usersRouter } from './routes/users.js';
+import { sprintsRouter } from './routes/sprints.js';
 import { eventsRouter } from './routes/events.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { AppError } from './lib/errors.js';
@@ -19,9 +20,9 @@ const app = express();
 // Nagłówki bezpieczeństwa HTTP
 app.use(helmet());
 
-// CORS i obsługa JSON
+// CORS i obsługa JSON (limit 8mb na bezpieczny upload załączników do 5MB w base64)
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '8mb' }));
 
 // Ogólny rate limiter dla zapytań do API
 const generalApiLimiter = rateLimit({
@@ -51,6 +52,9 @@ app.use('/api/notifications', notificationsRouter);
 
 // Użytkownicy w systemie
 app.use('/api/users', usersRouter);
+
+// Sprinty i planowanie iteracji
+app.use('/api/sprints', sprintsRouter);
 
 // Trasy zdarzeń w czasie rzeczywistym (SSE)
 app.use('/api/events', eventsRouter);

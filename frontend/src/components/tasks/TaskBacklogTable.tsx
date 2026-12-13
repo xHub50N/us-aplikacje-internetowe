@@ -3,7 +3,7 @@ import { Task, Project } from '../../api';
 import { Avatar } from '../common/Avatar';
 import { TagBadge } from '../common/TagBadge';
 import { SearchableAssigneeSelect } from '../common/SearchableAssigneeSelect';
-import { Inbox, Pencil, Trash2, Calendar, MessageSquare, FolderKanban } from 'lucide-react';
+import { Inbox, Pencil, Trash2, Calendar, MessageSquare, FolderKanban, Milestone, Paperclip } from 'lucide-react';
 
 interface TaskBacklogTableProps {
   tasks: Task[];
@@ -85,6 +85,20 @@ export const TaskBacklogTable: React.FC<TaskBacklogTableProps> = ({
                     <span className="task-project-name">{taskProj.name}</span>
                   </span>
                 )}
+                {task.sprint && (
+                  <span
+                    className="task-project-badge"
+                    style={{
+                      backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                      borderColor: 'rgba(99, 102, 241, 0.3)',
+                      color: '#a5b4fc',
+                    }}
+                    title={`Sprint: ${task.sprint.name}`}
+                  >
+                    <Milestone size={11} />
+                    <span className="task-project-name">{task.sprint.name}</span>
+                  </span>
+                )}
                 <span className="task-title-text" title={task.title}>{task.title}</span>
               </div>
               {task.description && (
@@ -110,6 +124,14 @@ export const TaskBacklogTable: React.FC<TaskBacklogTableProps> = ({
                     title={`${task._count.comments} komentarzy`}
                   >
                     <MessageSquare size={11} /> {task._count.comments}
+                  </span>
+                )}
+                {task._count && (task._count.attachments || 0) > 0 && (
+                  <span
+                    className="task-comment-count-chip"
+                    title={`${task._count.attachments} załączników`}
+                  >
+                    <Paperclip size={11} /> {task._count.attachments}
                   </span>
                 )}
               </div>

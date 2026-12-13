@@ -1,3 +1,4 @@
+import fs from 'fs/promises';
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
@@ -7,12 +8,21 @@ import { AppError } from '../lib/errors.js';
 import { sendTaskAssignedEmail, sendTaskCommentEmail } from '../lib/email.js';
 import { sseManager } from '../lib/sse.js';
 import { createNotification } from '../lib/notifications.js';
+import { logActivity } from '../lib/activity.js';
+import {
+  ALLOWED_ATTACHMENT_MIME_TYPES,
+  saveAttachmentBuffer,
+  resolveAttachmentPath,
+  deleteAttachmentFile,
+} from '../lib/storage.js';
 import {
   numericIdParamSchema,
   createTaskSchema,
   updateTaskSchema,
   taskQuerySchema,
   createTaskCommentSchema,
+  createAttachmentSchema,
+  taskAttachmentParamsSchema,
 } from '../schemas/index.js';
 
 export const tasksRouter = Router();
@@ -66,13 +76,20 @@ const taskInclude = {
       name: true,
     },
   },
+  sprint: {
+    select: {
+      id: true,
+      name: true,
+      status: true,
+    },
+  },
   tags: {
     select: {
       tag: true,
     },
   },
   _count: {
-    select: { comments: true },
+    select: { comments: true, attachments: true },
   },
 };
 
@@ -97,6 +114,7 @@ tasksRouter.get(
       assignedToId,
       assignedToMe,
       tagId,
+      sprintId,
       search,
       sortBy = 'createdAt',
       sortOrder = 'desc',
@@ -109,6 +127,7 @@ tasksRouter.get(
       assignedToId?: number;
       assignedToMe?: boolean;
       tagId?: number;
+      sprintId?: number | 'none';
       search?: string;
       sortBy?: 'createdAt' | 'dueDate' | 'title' | 'priority';
       sortOrder?: 'asc' | 'desc';
@@ -154,6 +173,11 @@ tasksRouter.get(
                 some: { tagId: Number(tagId) },
               },
             }
+          : {}),
+        ...(sprintId !== undefined
+          ? sprintId === 'none'
+            ? { sprintId: null }
+            : { sprintId: Number(sprintId) }
           : {}),
         ...(search
           ? {
@@ -225,6 +249,7 @@ tasksRouter.post(
       dueDate,
       projectId,
       assignedToId,
+      sprintId,
       tagIds,
     } = req.body;
 
@@ -249,6 +274,16 @@ tasksRouter.post(
         }
       }
 
+      // Jeśli podano sprintId, sprawdź czy sprint należy do tego projektu
+      if (sprintId !== undefined && sprintId !== null) {
+        const sprint = await prisma.sprint.findUnique({
+          where: { id: sprintId },
+        });
+        if (!sprint || sprint.projectId !== projectId) {
+          throw AppError.badRequest('Sprint does not belong to this project');
+        }
+      }
+
       // Jeśli podano tagIds, upewnij się, że wszystkie tagi należą do tego projektu
       if (tagIds && tagIds.length > 0) {
         const validTagsCount = await prisma.tag.count({
@@ -270,6 +305,7 @@ tasksRouter.post(
           priority: priority ?? 'MEDIUM',
           dueDate: dueDate ?? null,
           assignedToId: assignedToId ?? null,
+          sprintId: sprintId ?? null,
           userId,
           projectId,
           tags:
@@ -283,6 +319,15 @@ tasksRouter.post(
       });
 
       const formattedTask = formatTaskWithTags(task);
+
+      // Zapis historii aktywności
+      void logActivity({
+        projectId: formattedTask.projectId,
+        taskId: formattedTask.id,
+        userId,
+        action: 'TASK_CREATED',
+        details: `Utworzono zadanie "${formattedTask.title}"`,
+      });
 
       // Powiadomienie e-mail jeśli zadanie przypisano do kogoś innego
       if (formattedTask.assignedTo && formattedTask.assignedTo.id !== userId) {
@@ -359,6 +404,7 @@ const updateTaskHandler = async (req: any, res: any, next: any) => {
     priority,
     dueDate,
     assignedToId,
+    sprintId,
     projectId: newProjectId,
     tagIds,
   } = req.body;
@@ -412,6 +458,24 @@ const updateTaskHandler = async (req: any, res: any, next: any) => {
       }
     }
 
+    // Jeśli podano sprintId, sprawdź czy należy do projektu docelowego
+    if (sprintId !== undefined && sprintId !== null) {
+      const sprint = await prisma.sprint.findUnique({
+        where: { id: sprintId },
+      });
+      if (!sprint || sprint.projectId !== targetProjectId) {
+        throw AppError.badRequest('Sprint does not belong to target project');
+      }
+    }
+
+    // Jeśli projekt został zmieniony a sprintId nie podano, wyczyść sprintId z poprzedniego projektu
+    const resolvedSprintUpdate =
+      sprintId !== undefined
+        ? { sprintId: sprintId ?? null }
+        : newProjectId !== undefined && newProjectId !== existingTask.projectId
+          ? { sprintId: null }
+          : {};
+
     // Jeśli podano tagIds, upewnij się, że wszystkie tagi należą do projektu docelowego
     if (tagIds !== undefined) {
       if (tagIds.length > 0) {
@@ -446,12 +510,78 @@ const updateTaskHandler = async (req: any, res: any, next: any) => {
         ...(priority !== undefined ? { priority } : {}),
         ...(dueDate !== undefined ? { dueDate: dueDate ?? null } : {}),
         ...(assignedToId !== undefined ? { assignedToId: assignedToId ?? null } : {}),
+        ...resolvedSprintUpdate,
         ...(newProjectId !== undefined ? { projectId: newProjectId } : {}),
       },
       include: taskInclude,
     });
 
     const formattedTask = formatTaskWithTags(updatedTask);
+
+    // Zapis historii aktywności dla istotnych zmian
+    if (completed !== undefined && completed !== existingTask.completed) {
+      void logActivity({
+        projectId: formattedTask.projectId,
+        taskId: formattedTask.id,
+        userId,
+        action: completed ? 'TASK_COMPLETED' : 'TASK_REOPENED',
+        details: completed
+          ? 'Oznaczono zadanie jako ukończone'
+          : 'Przywrócono zadanie do otwartych',
+      });
+    }
+
+    if (assignedToId !== undefined && assignedToId !== existingTask.assignedToId) {
+      void logActivity({
+        projectId: formattedTask.projectId,
+        taskId: formattedTask.id,
+        userId,
+        action: 'TASK_ASSIGNED',
+        details: formattedTask.assignedTo
+          ? `Przypisano zadanie do: ${formattedTask.assignedTo.name}`
+          : 'Usunięto przypisanie zadania',
+      });
+    }
+
+    if (sprintId !== undefined && sprintId !== existingTask.sprintId) {
+      void logActivity({
+        projectId: formattedTask.projectId,
+        taskId: formattedTask.id,
+        userId,
+        action: 'TASK_SPRINT_CHANGED',
+        details: formattedTask.sprint
+          ? `Przeniesiono do sprintu "${formattedTask.sprint.name}"`
+          : 'Przeniesiono zadanie do backlogu',
+      });
+    }
+
+    const detailChanges: string[] = [];
+    if (title !== undefined && title !== existingTask.title) {
+      detailChanges.push(`zmieniono tytuł na "${title}"`);
+    }
+    if (priority !== undefined && priority !== existingTask.priority) {
+      detailChanges.push(`zmieniono priorytet z ${existingTask.priority} na ${priority}`);
+    }
+    if (dueDate !== undefined) {
+      const prevTime = existingTask.dueDate ? existingTask.dueDate.getTime() : null;
+      const nextTime = dueDate ? dueDate.getTime() : null;
+      if (prevTime !== nextTime) {
+        detailChanges.push(
+          dueDate
+            ? `ustawiono termin na ${dueDate.toISOString().split('T')[0]}`
+            : 'usunięto termin zadania'
+        );
+      }
+    }
+    if (detailChanges.length > 0) {
+      void logActivity({
+        projectId: formattedTask.projectId,
+        taskId: formattedTask.id,
+        userId,
+        action: 'TASK_UPDATED',
+        details: `Zaktualizowano zadanie: ${detailChanges.join(', ')}`,
+      });
+    }
 
     // Jeśli zadanie zostało przypisane do kogoś nowego
     if (
@@ -524,6 +654,7 @@ tasksRouter.delete(
         },
         include: {
           project: true,
+          attachments: { select: { storedName: true } },
         },
       });
 
@@ -548,6 +679,11 @@ tasksRouter.delete(
       await prisma.task.delete({
         where: { id: taskId },
       });
+
+      // Sprzątanie plików załączników na dysku
+      for (const att of existingTask.attachments) {
+        void deleteAttachmentFile(att.storedName);
+      }
 
       // Wysłanie powiadomienia SSE w czasie rzeczywistym
       sseManager.broadcast('task:deleted', { taskId, projectId: existingTask.projectId });
@@ -641,6 +777,15 @@ tasksRouter.post(
             select: { id: true, name: true, email: true, avatarUrl: true },
           },
         },
+      });
+
+      // Zapis historii aktywności dla komentarza
+      void logActivity({
+        projectId: task.projectId,
+        taskId,
+        userId,
+        action: 'COMMENT_ADDED',
+        details: 'Dodano komentarz do zadania',
       });
 
       // Powiadomienie e-mail (fail-safe) do przypisanej osoby oraz autora
@@ -751,6 +896,284 @@ tasksRouter.delete(
       });
 
       res.json({ message: 'Comment deleted successfully' });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/tasks/:id/activity - historia aktywności zadania
+tasksRouter.get(
+  '/:id/activity',
+  validate({ params: numericIdParamSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const taskId = Number(req.params.id);
+
+    try {
+      const task = await prisma.task.findUnique({
+        where: { id: taskId },
+        select: { id: true, projectId: true },
+      });
+      if (!task) {
+        throw AppError.notFound('Task not found');
+      }
+
+      const hasAccess = await userHasProjectAccess(task.projectId, userId);
+      if (!hasAccess) {
+        throw AppError.notFound('Task not found');
+      }
+
+      const activities = await prisma.activityLog.findMany({
+        where: { taskId },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+        include: {
+          user: {
+            select: { id: true, name: true, email: true, avatarUrl: true },
+          },
+        },
+      });
+
+      res.json(activities);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/tasks/:id/attachments - lista załączników zadania
+tasksRouter.get(
+  '/:id/attachments',
+  validate({ params: numericIdParamSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const taskId = Number(req.params.id);
+
+    try {
+      const task = await prisma.task.findUnique({
+        where: { id: taskId },
+        select: { id: true, projectId: true },
+      });
+      if (!task) {
+        throw AppError.notFound('Task not found');
+      }
+
+      const hasAccess = await userHasProjectAccess(task.projectId, userId);
+      if (!hasAccess) {
+        throw AppError.notFound('Task not found');
+      }
+
+      const attachments = await prisma.taskAttachment.findMany({
+        where: { taskId },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          filename: true,
+          mimeType: true,
+          size: true,
+          createdAt: true,
+          taskId: true,
+          uploadedById: true,
+          uploadedBy: {
+            select: { id: true, name: true, email: true, avatarUrl: true },
+          },
+        },
+      });
+
+      res.json(attachments);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /api/tasks/:id/attachments - dodanie załącznika do zadania (tylko OWNER i MEMBER)
+tasksRouter.post(
+  '/:id/attachments',
+  validate({ params: numericIdParamSchema, body: createAttachmentSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const taskId = Number(req.params.id);
+    const { filename, mimeType, contentBase64 } = req.body as {
+      filename: string;
+      mimeType: string;
+      contentBase64: string;
+    };
+
+    try {
+      const task = await prisma.task.findUnique({
+        where: { id: taskId },
+        select: { id: true, projectId: true, title: true },
+      });
+      if (!task) {
+        throw AppError.notFound('Task not found');
+      }
+
+      const role = await getUserProjectRole(task.projectId, userId);
+      if (!role) {
+        throw AppError.notFound('Task not found');
+      }
+      if (role === 'VIEWER') {
+        throw AppError.forbidden('Viewers cannot upload attachments');
+      }
+
+      const normalizedMime = mimeType.toLowerCase().split(';')[0].trim();
+      if (!ALLOWED_ATTACHMENT_MIME_TYPES.has(normalizedMime)) {
+        throw AppError.badRequest(
+          'Unsupported file type. Allowed: images (PNG/JPEG/GIF/WEBP), PDF, TXT, CSV, MD, JSON, Office docs, ZIP.'
+        );
+      }
+
+      // Obsługa opcjonalnego prefiksu data URL (data:...;base64,...)
+      const base64Payload = contentBase64.includes(',')
+        ? contentBase64.split(',').pop() || ''
+        : contentBase64;
+
+      const buffer = Buffer.from(base64Payload, 'base64');
+      const { storedName, sanitizedFilename } = await saveAttachmentBuffer(buffer, filename);
+
+      const attachment = await prisma.taskAttachment.create({
+        data: {
+          filename: sanitizedFilename,
+          storedName,
+          mimeType: normalizedMime,
+          size: buffer.length,
+          taskId,
+          uploadedById: userId,
+        },
+        select: {
+          id: true,
+          filename: true,
+          mimeType: true,
+          size: true,
+          createdAt: true,
+          taskId: true,
+          uploadedById: true,
+          uploadedBy: {
+            select: { id: true, name: true, email: true, avatarUrl: true },
+          },
+        },
+      });
+
+      void logActivity({
+        projectId: task.projectId,
+        taskId,
+        userId,
+        action: 'ATTACHMENT_ADDED',
+        details: `Dodano załącznik "${sanitizedFilename}"`,
+      });
+
+      sseManager.broadcast('task:updated', { taskId, projectId: task.projectId });
+
+      res.status(201).json(attachment);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/tasks/:id/attachments/:attachmentId/download - bezpieczne pobranie załącznika
+tasksRouter.get(
+  '/:id/attachments/:attachmentId/download',
+  validate({ params: taskAttachmentParamsSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const taskId = Number(req.params.id);
+    const attachmentId = Number(req.params.attachmentId);
+
+    try {
+      const attachment = await prisma.taskAttachment.findUnique({
+        where: { id: attachmentId },
+        include: {
+          task: { select: { id: true, projectId: true } },
+        },
+      });
+
+      if (!attachment || attachment.taskId !== taskId) {
+        throw AppError.notFound('Attachment not found');
+      }
+
+      const hasAccess = await userHasProjectAccess(attachment.task.projectId, userId);
+      if (!hasAccess) {
+        throw AppError.notFound('Attachment not found');
+      }
+
+      const filePath = resolveAttachmentPath(attachment.storedName);
+      try {
+        await fs.access(filePath);
+      } catch {
+        throw AppError.notFound('Attachment file is missing on server');
+      }
+
+      res.setHeader('Content-Type', attachment.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`
+      );
+      res.sendFile(filePath);
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// DELETE /api/tasks/:id/attachments/:attachmentId - usunięcie załącznika (autor lub OWNER projektu)
+tasksRouter.delete(
+  '/:id/attachments/:attachmentId',
+  validate({ params: taskAttachmentParamsSchema }),
+  async (req, res, next) => {
+    const userId = req.user!.id;
+    const taskId = Number(req.params.id);
+    const attachmentId = Number(req.params.attachmentId);
+
+    try {
+      const attachment = await prisma.taskAttachment.findUnique({
+        where: { id: attachmentId },
+        include: {
+          task: {
+            include: { project: true },
+          },
+        },
+      });
+
+      if (!attachment || attachment.taskId !== taskId) {
+        throw AppError.notFound('Attachment not found');
+      }
+
+      const role = await getUserProjectRole(attachment.task.projectId, userId);
+      if (!role) {
+        throw AppError.notFound('Attachment not found');
+      }
+      if (role === 'VIEWER') {
+        throw AppError.forbidden('Viewers cannot delete attachments');
+      }
+
+      const isUploader = attachment.uploadedById === userId;
+      const isProjectOwner = attachment.task.project.userId === userId || role === 'OWNER';
+
+      if (!isUploader && !isProjectOwner) {
+        throw AppError.forbidden('Only uploader or project owner can delete this attachment');
+      }
+
+      await prisma.taskAttachment.delete({
+        where: { id: attachmentId },
+      });
+
+      await deleteAttachmentFile(attachment.storedName);
+
+      void logActivity({
+        projectId: attachment.task.projectId,
+        taskId,
+        userId,
+        action: 'ATTACHMENT_DELETED',
+        details: `Usunięto załącznik "${attachment.filename}"`,
+      });
+
+      sseManager.broadcast('task:updated', { taskId, projectId: attachment.task.projectId });
+
+      res.json({ message: 'Attachment deleted successfully' });
     } catch (error) {
       next(error);
     }

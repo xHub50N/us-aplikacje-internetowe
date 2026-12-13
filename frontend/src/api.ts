@@ -172,6 +172,55 @@ export interface ProjectMember {
   };
 }
 
+export type SprintStatus = 'PLANNED' | 'ACTIVE' | 'COMPLETED';
+
+export interface SprintSummary {
+  id: number;
+  name: string;
+  status: SprintStatus;
+  startDate?: string | null;
+  endDate?: string | null;
+  projectId: number;
+}
+
+export interface SprintTaskItem {
+  id: number;
+  title: string;
+  completed: boolean;
+  priority: Priority;
+  dueDate: string | null;
+  projectId: number;
+  assignedToId?: number | null;
+  assignedTo?: {
+    id: number;
+    name: string;
+    email: string;
+    avatarUrl?: string | null;
+  } | null;
+}
+
+export interface Sprint {
+  id: number;
+  name: string;
+  goal: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  status: SprintStatus;
+  createdAt: string;
+  projectId: number;
+  project?: {
+    id: number;
+    name: string;
+  };
+  tasks: SprintTaskItem[];
+  stats: {
+    totalTasks: number;
+    completedTasks: number;
+    activeTasks: number;
+    completionRate: number;
+  };
+}
+
 export interface Project {
   id: number;
   name: string;
@@ -185,6 +234,7 @@ export interface Project {
   };
   members?: ProjectMember[];
   tags?: Tag[];
+  sprints?: SprintSummary[];
   _count?: {
     tasks: number;
     members?: number;
@@ -204,6 +254,12 @@ export interface Task {
   projectId: number;
   userId: number;
   assignedToId?: number | null;
+  sprintId?: number | null;
+  sprint?: {
+    id: number;
+    name: string;
+    status: SprintStatus;
+  } | null;
   tags?: Tag[];
   user?: {
     id: number;
@@ -223,6 +279,50 @@ export interface Task {
   };
   _count?: {
     comments: number;
+    attachments?: number;
+  };
+}
+
+export type ActivityAction =
+  | 'TASK_CREATED'
+  | 'TASK_UPDATED'
+  | 'TASK_COMPLETED'
+  | 'TASK_REOPENED'
+  | 'TASK_ASSIGNED'
+  | 'TASK_SPRINT_CHANGED'
+  | 'COMMENT_ADDED'
+  | 'ATTACHMENT_ADDED'
+  | 'ATTACHMENT_DELETED';
+
+export interface ActivityLogItem {
+  id: number;
+  action: ActivityAction;
+  details: string;
+  createdAt: string;
+  projectId: number;
+  taskId?: number | null;
+  userId: number;
+  user: {
+    id: number;
+    name: string;
+    email: string;
+    avatarUrl?: string | null;
+  };
+}
+
+export interface TaskAttachment {
+  id: number;
+  filename: string;
+  mimeType: string;
+  size: number;
+  createdAt: string;
+  taskId: number;
+  uploadedById: number;
+  uploadedBy: {
+    id: number;
+    name: string;
+    email: string;
+    avatarUrl?: string | null;
   };
 }
 
@@ -247,6 +347,7 @@ export interface TaskQueryParams {
   assignedToId?: number;
   assignedToMe?: boolean;
   tagId?: number;
+  sprintId?: number | 'none';
   search?: string;
   sortBy?: 'createdAt' | 'dueDate' | 'title' | 'priority';
   sortOrder?: 'asc' | 'desc';
@@ -398,6 +499,9 @@ export const api = {
       if (params?.tagId) {
         query.append('tagId', params.tagId.toString());
       }
+      if (params?.sprintId !== undefined) {
+        query.append('sprintId', params.sprintId.toString());
+      }
       if (params?.search) {
         query.append('search', params.search);
       }
@@ -434,6 +538,7 @@ export const api = {
       dueDate?: string | null;
       projectId: number;
       assignedToId?: number | null;
+      sprintId?: number | null;
       tagIds?: number[];
     }) =>
       request<Task>('/tasks', {
@@ -450,6 +555,7 @@ export const api = {
         dueDate?: string | null;
         projectId?: number;
         assignedToId?: number | null;
+        sprintId?: number | null;
         tagIds?: number[];
       }
     ) =>
@@ -470,6 +576,46 @@ export const api = {
       }),
     deleteComment: (taskId: number, commentId: number) =>
       request<{ message: string }>(`/tasks/${taskId}/comments/${commentId}`, {
+        method: 'DELETE',
+      }),
+    getActivity: (taskId: number) =>
+      request<ActivityLogItem[]>(`/tasks/${taskId}/activity`),
+    getAttachments: (taskId: number) =>
+      request<TaskAttachment[]>(`/tasks/${taskId}/attachments`),
+    uploadAttachment: (
+      taskId: number,
+      body: { filename: string; mimeType: string; contentBase64: string }
+    ) =>
+      request<TaskAttachment>(`/tasks/${taskId}/attachments`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    downloadAttachment: async (taskId: number, attachmentId: number, filename: string) => {
+      const token = getToken();
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      const res = await fetch(
+        `${API_BASE_URL}/tasks/${taskId}/attachments/${attachmentId}/download`,
+        { headers }
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'Nie udało się pobrać załącznika');
+      }
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    },
+    deleteAttachment: (taskId: number, attachmentId: number) =>
+      request<{ message: string }>(`/tasks/${taskId}/attachments/${attachmentId}`, {
         method: 'DELETE',
       }),
   },
@@ -498,6 +644,51 @@ export const api = {
       const qs = query.toString();
       return request<User[]>(`/users${qs ? `?${qs}` : ''}`);
     },
+  },
+  sprints: {
+    getAll: (params?: { projectId?: number; status?: SprintStatus }) => {
+      const query = new URLSearchParams();
+      if (params?.projectId) query.append('projectId', params.projectId.toString());
+      if (params?.status) query.append('status', params.status);
+      const qs = query.toString();
+      return request<Sprint[]>(`/sprints${qs ? `?${qs}` : ''}`);
+    },
+    getByProject: (projectId: number) =>
+      request<Sprint[]>(`/projects/${projectId}/sprints`),
+    create: (
+      projectId: number,
+      body: {
+        name: string;
+        goal?: string | null;
+        startDate?: string | null;
+        endDate?: string | null;
+        status?: SprintStatus;
+      }
+    ) =>
+      request<Sprint>(`/projects/${projectId}/sprints`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+    update: (
+      projectId: number,
+      sprintId: number,
+      body: {
+        name?: string;
+        goal?: string | null;
+        startDate?: string | null;
+        endDate?: string | null;
+        status?: SprintStatus;
+        moveIncompleteToBacklog?: boolean;
+      }
+    ) =>
+      request<Sprint>(`/projects/${projectId}/sprints/${sprintId}`, {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }),
+    delete: (projectId: number, sprintId: number) =>
+      request<{ message: string }>(`/projects/${projectId}/sprints/${sprintId}`, {
+        method: 'DELETE',
+      }),
   },
 };
 

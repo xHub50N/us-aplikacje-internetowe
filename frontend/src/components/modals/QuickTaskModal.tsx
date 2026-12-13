@@ -1,5 +1,5 @@
 import React from 'react';
-import { Project, Priority, ProjectMember, Tag } from '../../api';
+import { Project, Priority, ProjectMember, Tag, SprintSummary } from '../../api';
 import { SearchableAssigneeSelect } from '../common/SearchableAssigneeSelect';
 import { TagSelector } from '../common/TagSelector';
 import { X } from 'lucide-react';
@@ -22,6 +22,9 @@ interface QuickTaskModalProps {
   assignedToId: number | '';
   setAssignedToId: (val: number | '') => void;
   availableAssignees: ProjectMember[];
+  sprintId?: number | '';
+  setSprintId?: (val: number | '') => void;
+  availableSprints?: SprintSummary[];
   selectedTagIds: number[];
   setSelectedTagIds: (ids: number[]) => void;
   availableTags?: Tag[];
@@ -47,6 +50,9 @@ export const QuickTaskModal: React.FC<QuickTaskModalProps> = ({
   assignedToId,
   setAssignedToId,
   availableAssignees,
+  sprintId = '',
+  setSprintId,
+  availableSprints = [],
   selectedTagIds,
   setSelectedTagIds,
   availableTags,
@@ -152,6 +158,24 @@ export const QuickTaskModal: React.FC<QuickTaskModalProps> = ({
                 }
               />
             </div>
+
+            {setSprintId && availableSprints.length > 0 && (
+              <div className="form-field">
+                <label>Sprint (opcjonalnie)</label>
+                <select
+                  className="form-input"
+                  value={sprintId}
+                  onChange={(e) => setSprintId(e.target.value ? Number(e.target.value) : '')}
+                >
+                  <option value="">Backlog (brak sprintu)</option>
+                  {availableSprints.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name} ({sp.status === 'ACTIVE' ? 'Aktywny' : sp.status === 'PLANNED' ? 'Planowany' : 'Zakończony'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <div className="form-field">
               <label>Etykiety / Tagi</label>

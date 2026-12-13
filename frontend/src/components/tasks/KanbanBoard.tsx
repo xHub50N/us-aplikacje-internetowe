@@ -2,7 +2,7 @@ import React from 'react';
 import { Task } from '../../api';
 import { Avatar } from '../common/Avatar';
 import { TagBadge } from '../common/TagBadge';
-import { Inbox, Flame, CheckCircle2, MessageSquare } from 'lucide-react';
+import { Inbox, Flame, CheckCircle2, MessageSquare, Paperclip, Milestone } from 'lucide-react';
 
 interface KanbanBoardProps {
   tasks: Task[];
@@ -94,6 +94,26 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               {task.description && (
                 <p className="kanban-card-desc">{task.description}</p>
               )}
+              {task.sprint && (
+                <div style={{ marginBottom: '4px' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '10px',
+                      fontWeight: 600,
+                      color: '#a5b4fc',
+                      backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                      border: '1px solid rgba(99, 102, 241, 0.28)',
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    <Milestone size={10} /> {task.sprint.name}
+                  </span>
+                </div>
+              )}
               {task.tags && task.tags.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '4px 0' }}>
                   {task.tags.map((tag) => (
@@ -116,6 +136,11 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   {task._count && task._count.comments > 0 && (
                     <span className="task-comment-count-chip">
                       <MessageSquare size={11} /> {task._count.comments}
+                    </span>
+                  )}
+                  {task._count && (task._count.attachments || 0) > 0 && (
+                    <span className="task-comment-count-chip" title={`${task._count.attachments} załączników`}>
+                      <Paperclip size={11} /> {task._count.attachments}
                     </span>
                   )}
                   <span>{formatDate(task.dueDate) || 'Brak'}</span>
@@ -182,6 +207,26 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               {task.description && (
                 <p className="kanban-card-desc">{task.description}</p>
               )}
+              {task.sprint && (
+                <div style={{ marginBottom: '4px' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '10px',
+                      fontWeight: 600,
+                      color: '#a5b4fc',
+                      backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                      border: '1px solid rgba(99, 102, 241, 0.28)',
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    <Milestone size={10} /> {task.sprint.name}
+                  </span>
+                </div>
+              )}
               {task.tags && task.tags.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '4px 0' }}>
                   {task.tags.map((tag) => (
@@ -204,6 +249,11 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   {task._count && task._count.comments > 0 && (
                     <span className="task-comment-count-chip">
                       <MessageSquare size={11} /> {task._count.comments}
+                    </span>
+                  )}
+                  {task._count && (task._count.attachments || 0) > 0 && (
+                    <span className="task-comment-count-chip" title={`${task._count.attachments} załączników`}>
+                      <Paperclip size={11} /> {task._count.attachments}
                     </span>
                   )}
                   <span style={{ color: '#fb7185' }}>{formatDate(task.dueDate) || 'Brak'}</span>
@@ -269,6 +319,26 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
               <h4 className="kanban-card-title" style={{ textDecoration: 'line-through' }}>
                 {task.title}
               </h4>
+              {task.sprint && (
+                <div style={{ marginBottom: '4px' }}>
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      fontSize: '10px',
+                      fontWeight: 600,
+                      color: '#a5b4fc',
+                      backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                      border: '1px solid rgba(99, 102, 241, 0.28)',
+                      padding: '1px 6px',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    <Milestone size={10} /> {task.sprint.name}
+                  </span>
+                </div>
+              )}
               {task.tags && task.tags.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', margin: '4px 0' }}>
                   {task.tags.map((tag) => (
@@ -291,6 +361,11 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   {task._count && task._count.comments > 0 && (
                     <span className="task-comment-count-chip">
                       <MessageSquare size={11} /> {task._count.comments}
+                    </span>
+                  )}
+                  {task._count && (task._count.attachments || 0) > 0 && (
+                    <span className="task-comment-count-chip" title={`${task._count.attachments} załączników`}>
+                      <Paperclip size={11} /> {task._count.attachments}
                     </span>
                   )}
                   <span>{formatDate(task.dueDate) || 'Brak'}</span>

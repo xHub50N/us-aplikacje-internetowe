@@ -23,6 +23,8 @@ model User {
   refreshTokens  RefreshToken[]
   passwordResetTokens PasswordResetToken[]
   notifications  Notification[]
+  activities     ActivityLog[]
+  attachments    TaskAttachment[]
 }
 
 model PasswordResetToken {
@@ -68,6 +70,8 @@ model Project {
   members     ProjectMember[]
   tasks       Task[]
   tags        Tag[]
+  sprints     Sprint[]
+  activities  ActivityLog[]
 
   @@index([userId])
 }
@@ -111,14 +115,44 @@ model Task {
 
   assignedToId Int?
   assignedTo   User?    @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  sprintId     Int?
+  sprint       Sprint?  @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+
   comments     TaskComment[]
   tags         TaskTag[]
+  activities   ActivityLog[]
+  attachments  TaskAttachment[]
 
   @@index([userId])
   @@index([assignedToId])
   @@index([projectId])
+  @@index([sprintId])
   @@index([priority])
   @@index([dueDate])
+}
+
+enum SprintStatus {
+  PLANNED
+  ACTIVE
+  COMPLETED
+}
+
+model Sprint {
+  id        Int          @id @default(autoincrement())
+  name      String
+  goal      String?
+  startDate DateTime?
+  endDate   DateTime?
+  status    SprintStatus @default(PLANNED)
+  createdAt DateTime     @default(now())
+
+  projectId Int
+  project   Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+
+  @@index([projectId])
+  @@index([status])
 }
 
 model TaskComment {
@@ -182,4 +216,52 @@ model Notification {
 
   @@index([userId, read])
   @@index([userId, createdAt])
+}
+
+enum ActivityAction {
+  TASK_CREATED
+  TASK_UPDATED
+  TASK_COMPLETED
+  TASK_REOPENED
+  TASK_ASSIGNED
+  TASK_SPRINT_CHANGED
+  COMMENT_ADDED
+  ATTACHMENT_ADDED
+  ATTACHMENT_DELETED
+}
+
+model ActivityLog {
+  id        Int            @id @default(autoincrement())
+  action    ActivityAction
+  details   String
+  createdAt DateTime       @default(now())
+
+  projectId Int
+  project   Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  taskId    Int?
+  task      Task?          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  userId    Int
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+  @@index([projectId, createdAt])
+}
+
+model TaskAttachment {
+  id           Int      @id @default(autoincrement())
+  filename     String
+  storedName   String   @unique
+  mimeType     String
+  size         Int
+  createdAt    DateTime @default(now())
+
+  taskId       Int
+  task         Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  uploadedById Int
+  uploadedBy   User     @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
 }
